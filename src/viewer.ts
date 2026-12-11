@@ -1,0 +1,268 @@
+import '@fontsource-variable/jetbrains-mono';
+import { ParticleAssets } from 'particle-viewer/src/assets/particle-assets.ts';
+import { pointAssets } from 'particle-viewer/src/assets/point-assets.ts';
+import { CommandIssue } from 'particle-viewer/src/command/input.ts';
+import { parseCommand } from 'particle-viewer/src/command/parse.ts';
+import { locatedDiagnosticText } from 'particle-viewer/src/i18n/diagnostics.ts';
+import { t } from 'particle-viewer/src/i18n/locale.ts';
+import { composePlayback } from 'particle-viewer/src/preview/compose-playback.ts';
+import { createPreview } from 'particle-viewer/src/preview/create-preview.ts';
+import { EMPTY_FRAME, type Frame, type Preview } from 'particle-viewer/src/preview/model.ts';
+import { Viewport } from 'particle-viewer/src/preview/viewport.ts';
+import { Timeline } from 'particle-viewer/src/ui/timeline.ts';
+import type { ViewerCommand, ViewerEvent } from './viewer-protocol.ts';
+
+type LoadCommand = Extract<ViewerCommand, { type: 'load' }>;
+type PlaybackState = Extract<ViewerEvent, { type: 'state' }>;
+
+const host = document.getElementById('viewport')!;
+const axes = document.getElementById('axes')!;
+const player = new Timeline();
+const origin = location.origin;
+
+let viewport: Viewport | undefined;
+let buffer: ReturnType<typeof composePlayback>;
+let preview: Preview | undefined;
+let frame = EMPTY_FRAME;
+let displayedTick = 0;
+let activeSource = '';
+let waitingLoad: LoadCommand | undefined;
+let pointAssetChanged = false;
+let hasCamera = false;
+let seekPending = false;
+let loop = true;
+let speed = 1;
+let loadError: string | undefined;
+let frameError: string | undefined;
+let assetError: string | undefined;
+let unavailable: string | undefined;
+
+const assets = new ParticleAssets(() => {
+  viewport?.setFrame(frame);
+  const { state, missing } = assets.status;
+  assetError = state === 'error' ? t('textures.missing', { name: missing.join(', ') }) : undefined;
+});
+const loadPoints = pointAssets(assets, () => { pointAssetChanged = true; });
+
+try {
+  viewport = new Viewport(host, axes, assets);
+} catch (error) {
+  unavailable = t('viewport.unavailable');
+  console.error(error);
+}
+
+function reply(message: ViewerEvent) {
+  if (parent !== window && origin !== 'null') parent.postMessage(message, origin);
+}
+
+function diagnostic(error: unknown, source: string) {
+  if (error instanceof CommandIssue) return locatedDiagnosticText(error, source);
+  console.error(error);
+  return locatedDiagnosticText(new CommandIssue('issue.internal', source.length), source);
+}
+
+function load(request: LoadCommand) {
+  const { id, source, reset } = request;
+  waitingLoad = undefined;
+  if (!viewport) {
+    reply({ type: 'loaded', id, duration: 0, count: 0, error: unavailable });
+    return;
+  }
+
+  try {
+    const { command, issue } = parseCommand(source);
+    if (issue && issue.key !== 'issue.empty') throw issue;
+    const next = command ? createPreview(command, loadPoints) : undefined;
+    const first = next?.frame(0) ?? EMPTY_FRAME;
+
+    // Commit the new model only after its initial frame has evaluated successfully.
+    if (hasCamera && (!reset || !next)) {
+      viewport.setPreview(next, false, first, viewport.cameraPose());
+    } else {
+      viewport.setPreview(next, true, first);
+      if (next?.camera) {
+        // Fit the ground grid to the scene before restoring its explicit camera shot.
+        viewport.fit(true, first);
+        viewport.setPreview(next, true, first);
+      } else if (hasCamera && next) viewport.fit(true, first);
+    }
+    hasCamera ||= Boolean(next);
+
+    buffer?.dispose();
+    buffer = undefined;
+    if (command && next) {
+      try {
+        buffer = composePlayback(source, command, next.duration);
+      } catch (error) {
+        console.warn('粒子采样 Worker 启动失败，预览将在主线程继续。', error);
+      }
+    }
+    preview = next;
+    activeSource = source;
+    frame = first;
+    displayedTick = 0;
+    seekPending = false;
+    loadError = frameError = undefined;
+    player.replace(next?.duration ?? 0, true);
+    player.replay();
+    assets.setActive(next?.textures ?? []);
+    if (next?.reloadTextures) assets.reload();
+    viewport.setFrame(frame);
+    buffer?.prepare(0);
+    reply({ type: 'loaded', id, duration: player.duration, count: frame.count });
+  } catch (error) {
+    loadError = diagnostic(error, source);
+    if (error instanceof CommandIssue && error.key === 'issue.pointLoading') {
+      waitingLoad = request;
+      return;
+    }
+    reply({ type: 'loaded', id, duration: player.duration, count: frame.count, error: loadError });
+  }
+}
+
+function updateFrame() {
+  if (displayedTick === player.frame) {
+    seekPending = false;
+    return;
+  }
+  try {
+    if (seekPending && preview?.prepareFrame?.(player.frame, performance.now() + 8) === false) return;
+    frame = preview?.frame(player.frame) ?? EMPTY_FRAME;
+    displayedTick = player.frame;
+    frameError = undefined;
+    viewport?.setFrame(frame);
+    buffer?.prepare(displayedTick);
+  } catch (error) {
+    frameError = diagnostic(error, activeSource);
+    player.seek(displayedTick);
+  }
+  seekPending = false;
+}
+
+function captureFrame(id: number) {
+  if (!viewport) {
+    reply({ type: 'capture', id, error: unavailable });
+    return;
+  }
+  try {
+    const view = viewport.captureView();
+    if (!(view.width && view.height)) throw new Error('没有可截取的预览画面。');
+    const ratio = Math.min(1, 960 / view.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(view.width * ratio));
+    canvas.height = Math.max(1, Math.round(view.height * ratio));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('无法建立截图画布。');
+    view.draw(frame, source => context.drawImage(source, 0, 0, canvas.width, canvas.height));
+    const image = canvas.toDataURL('image/jpeg', .88);
+    if (!image.startsWith('data:image/jpeg;')) throw new Error('无法编码 JPEG 截图。');
+    reply({ type: 'capture', id, image });
+  } catch (error) {
+    reply({ type: 'capture', id, error: error instanceof Error ? error.message : '无法截取预览画面。' });
+  }
+}
+
+function isCommand(data: unknown): data is ViewerCommand {
+  if (!data || typeof data !== 'object') return false;
+  const message = data as Record<string, unknown>;
+  switch (message.type) {
+    case 'load': return Number.isSafeInteger(message.id) && typeof message.source === 'string' &&
+      message.source.length <= 1_048_576 && typeof message.reset === 'boolean';
+    case 'grid':
+    case 'loop': return typeof message.value === 'boolean';
+    case 'play':
+    case 'pause':
+    case 'replay':
+    case 'fit':
+    case 'reset': return true;
+    case 'seek': return Number.isFinite(message.tick);
+    case 'speed': return typeof message.value === 'number' && Number.isFinite(message.value) && message.value > 0;
+    case 'capture': return Number.isSafeInteger(message.id);
+    default: return false;
+  }
+}
+
+window.addEventListener('message', event => {
+  if (parent === window || event.source !== parent || event.origin !== origin || !isCommand(event.data)) return;
+  const command = event.data;
+  switch (command.type) {
+    case 'load': load(command); break;
+    case 'grid': viewport?.setGrid(command.value); break;
+    case 'loop': loop = command.value; break;
+    case 'play':
+      if (!player.playing) {
+        player.toggle();
+        seekPending = player.frame !== displayedTick;
+      }
+      break;
+    case 'pause': player.playing = false; break;
+    case 'replay': player.replay(); seekPending = true; break;
+    case 'seek': player.seek(command.tick); seekPending = true; break;
+    case 'speed': speed = command.value; break;
+    case 'fit': viewport?.fit(false); break;
+    case 'reset': viewport?.fit(true); break;
+    case 'capture': captureFrame(command.id); break;
+  }
+});
+
+let previousTime = performance.now();
+let fpsStart = previousTime;
+let fpsFrames = 0;
+let fps = 0;
+let lastReport = -Infinity;
+let lastState: PlaybackState | undefined;
+
+function report(time: number) {
+  if (parent === window || time - lastReport < 1000 / 15) return;
+  const output = frame.nonFinite;
+  const outputError = output && t('viewport.particleOutput', {
+    nan: output.nan, inf: output.positiveInfinity + output.negativeInfinity,
+  }) + (output.floatOverflow ? t('viewport.particleOutputOverflow', { count: output.floatOverflow }) : '');
+  const state: PlaybackState = {
+    type: 'state', tick: displayedTick, duration: player.duration, count: frame.count,
+    playing: player.playing, fps, mode: viewport?.mode ?? '',
+    error: unavailable ?? loadError ?? frameError ?? assetError ?? outputError,
+  };
+  if (lastState && state.tick === lastState.tick && state.duration === lastState.duration &&
+      state.count === lastState.count && state.playing === lastState.playing && state.fps === lastState.fps &&
+      state.mode === lastState.mode && state.error === lastState.error) return;
+  lastReport = time;
+  lastState = state;
+  reply(state);
+}
+
+function render(time: number) {
+  const dt = Math.max(0, time - previousTime) / 1000;
+  previousTime = time;
+  fpsFrames++;
+  if (time - fpsStart >= 500) {
+    fps = Math.round(fpsFrames * 1000 / (time - fpsStart));
+    fpsFrames = 0;
+    fpsStart = time;
+  }
+
+  if (pointAssetChanged) {
+    pointAssetChanged = false;
+    if (waitingLoad) load(waitingLoad);
+  }
+  if (player.playing && !seekPending) {
+    if (buffer?.ready(time) !== false) {
+      player.advance(dt * speed, loop);
+      seekPending = player.frame < displayedTick;
+    }
+  } else if (!player.playing) buffer?.resetStart();
+
+  updateFrame();
+  // Skip a trailing empty tick during loop playback without changing the seekable timeline.
+  if (loop && player.playing && !seekPending && player.duration > 1 &&
+      player.frame >= player.duration - 1 && !frame.count) {
+    player.seek(0, true);
+    updateFrame();
+  }
+  viewport?.render(dt);
+  report(time);
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+reply({ type: 'ready' });

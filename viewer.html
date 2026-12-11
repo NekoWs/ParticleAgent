@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>粒子预览</title>
+    <style>
+      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; color-scheme: dark; }
+      body { background: radial-gradient(ellipse at 52% 46%, #232337 0%, #191d2b 44%, #11141e 77%, #0f121a 100%); }
+      #viewport { position: absolute; inset: 0; }
+      #viewport canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+      #viewport canvas:active { cursor: grabbing; }
+      #axes { position: absolute; right: 18px; bottom: 14px; width: 57px; height: 57px; pointer-events: none; }
+      .axis, .axis-origin { position: absolute; left: 50%; top: 50%; }
+      .axis { color: var(--axis-color); opacity: var(--axis-depth, 1); }
+      .axis i { display: block; width: var(--axis-length); height: 1px; background: currentColor; transform: rotate(var(--angle)); transform-origin: left; }
+      .axis span { position: absolute; left: -5px; top: -7px; font: 600 .66rem 'JetBrains Mono Variable', monospace; }
+      .axis-x { --axis-color: #f27c9b; }
+      .axis-y { --axis-color: #c3e893; }
+      .axis-z { --axis-color: #90b9fa; }
+      .axis-origin { width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #d7deeb; }
+    </style>
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="axes" aria-hidden="true">
+      <div class="axis axis-x"><i></i><span>X</span></div>
+      <div class="axis axis-y"><i></i><span>Y</span></div>
+      <div class="axis axis-z"><i></i><span>Z</span></div>
+      <div class="axis-origin"></div>
+    </div>
+    <script type="module" src="/src/viewer.ts"></script>
+  </body>
+</html>

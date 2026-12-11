@@ -1,0 +1,40 @@
+{
+  "name": "particle-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.ts",
+    "test:e2e": "node test/browser.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:live": "node test/live.mjs"
+  },
+  "dependencies": {
+    "@codemirror/view": "^6.44.2",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "fflate": "^0.8.3",
+    "idb-keyval": "^6.2.2",
+    "lucide-react": "^1.87.0",
+    "particle-viewer": "file:vendor/particle-viewer-b284e22.tgz",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

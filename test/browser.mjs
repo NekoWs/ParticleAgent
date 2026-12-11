@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readFile, readdir } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import { launch } from './launch.mjs'
+
+const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port)))
+const assets = new Set((await readdir('dist', { recursive: true })).map(path => path.replaceAll('\\', '/')))
+const contentTypes = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
+const missing = []
+const site = createServer(async (request, res) => {
+  const file = (request.url === '/ParticleAgent/' ? 'index.html' : request.url.slice('/ParticleAgent/'.length))
+  if (!request.url.startsWith('/ParticleAgent/') || !assets.has(file)) {
+    missing.push(request.url)
+    res.writeHead(404).end()
+    return
+  }
+  res.setHeader('Content-Type', contentTypes[extname(file)] || 'application/octet-stream')
+  res.end(await readFile(join('dist', file)))
+})
+const origin = await listen(site)
+const commands = []
+let modelRequests = 0
+const ring = 'pdraw particle compose ring at ~ ~2 ~ { draw circle plane xz radius (2) render points samples 96 { look { size 0.12; style soft_dot; glow additive; } } life 100; }'
+const api = createServer(async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', origin)
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  if (req.method === 'OPTIONS') return res.writeHead(204).end()
+  if (req.headers.authorization !== 'Bearer only-a-test') return res.writeHead(401).end()
+  res.setHeader('Content-Type', 'application/json')
+  if (req.url === '/v1/models') {
+    modelRequests++
+    return res.end(JSON.stringify({ data: [{id: 'test-model'}] }))
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const request = JSON.parse(Buffer.concat(chunks))
+  commands.push(request)
+  const last = request.messages.at(-1)
+  const call = (name, args) => ({ id: 'job-' + commands.length, type: 'function', function: { name, arguments: JSON.stringify(args) } })
+  if (String(last.content).endsWith('等待打断')) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: '开始生成' } }] }) + '\n\n')
+    const timer = setTimeout(() => res.end('data: [DONE]\n\n'), 10000)
+    res.on('close', () => clearTimeout(timer))
+    return
+  }
+  const message = last.role === 'tool' ? { content: '处理完成' }
+    : String(last.content).endsWith('修改采样数') ? { content: '调整采样数量。', tool_calls: [call('edit', {old:'samples 96', replacement:'samples 72'})] }
+    : String(last.content).endsWith('改为问答') ? { content:'已响应插话' }
+    : { content: '准备写入圆环。', tool_calls: [call('write', {code: ring})] }
+  res.end(JSON.stringify({ choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 240, completion_tokens: 30 } }))
+})
+const provider = await listen(api)
+const browser = await launch()
+const errors = []
+try {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 810 } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(12_000)
+  page.on('pageerror', e => errors.push(e.message))
+  const start = origin + '/ParticleAgent/'
+  await page.goto(start)
+  const title = text => page.getByTitle(text, { exact: true })
+  const button = text => page.getByRole('button', {name: text, exact: true})
+  const words = text => page.getByText(text, {exact:true})
+  const type = async text => { await page.locator('textarea').fill(text); await page.locator('textarea').press('Enter') }
+  await words('6,720 粒子').waitFor()
+  const frame = page.frames().find(f => f.url().endsWith('viewer.html'))
+  assert.ok(frame)
+  const ready = await frame.evaluate(() => performance.timeOrigin)
+  await title('暂停').click()
+  await title('播放').waitFor()
+  await title('重新播放').click()
+  await title('显示网格').click()
+  assert.equal(await title('显示网格').getAttribute('aria-pressed'), 'false')
+  await title('聊天面板布局').click()
+  await words('停靠右侧').click()
+  assert.equal(await page.locator('.dock-workspace').getAttribute('data-dock'), 'right')
+  for (const [fx, fy, location] of [[.5,.5,'float'], [.5,.015,'top'], [.5,.985,'bottom'], [.015,.5,'left']]) {
+    const rect = await page.locator('.dock-workspace').boundingBox()
+    const grab = await page.locator('.handle').boundingBox()
+    await page.mouse.move(grab.x+5, grab.y+5)
+    await page.mouse.down()
+    await page.mouse.move(rect.x+rect.width*fx, rect.y+rect.height*fy, {steps:6})
+    await page.mouse.up()
+    const attr = location === 'float' ? 'data-floating' : 'data-dock'
+    await page.locator('.dock-workspace[' + attr + '="' + (location === 'float' ? 'true' : location) + '"]').waitFor()
+  }
+  console.log('Verified four docking edges, floating and playback')
+  await button('代码').click()
+  const editor = page.locator('.cm-content')
+  await editor.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText(ring)
+  await words('96 粒子').waitFor()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('invalid_command')
+  await page.locator('.diagnostic').waitFor()
+  await page.keyboard.press('Control+z')
+  await page.locator('.diagnostic').waitFor({state:'hidden'})
+  await button('实时预览').click()
+  await title('技能库').click()
+  await page.locator('dialog article img').waitFor()
+  await page.getByPlaceholder('搜索示例和语法').fill('paired-helices')
+  await button('载入工作区').click()
+  await words('274 粒子').waitFor()
+  assert.equal(await frame.evaluate(() => performance.timeOrigin), ready)
+  await title('版本记录').click()
+  await title('恢复此版本').last().click()
+  await words('6,720 粒子').waitFor()
+  console.log('Verified manual edit, rollback, skill, and stable iframe')
+  await title('模型设置').click()
+  await page.getByPlaceholder('https://api.openai.com/v1').fill(provider)
+  await page.getByPlaceholder('sk-…').fill('only-a-test')
+  await button('获取模型').click()
+  await words('已获取 1 个模型').waitFor()
+  await page.getByPlaceholder('输入自定义模型 ID').fill('custom')
+  await button('添加模型').click()
+  await page.getByLabel('模型别名').fill('绘星')
+  await page.getByLabel('当前模型').selectOption('test-model')
+  assert.equal(await page.getByLabel('模型别名').inputValue(), '')
+  await page.getByLabel('当前模型').selectOption('custom')
+  assert.equal(await page.getByLabel('模型别名').inputValue(), '绘星')
+  await page.getByLabel('支持图片输入和预览截图').check()
+  await page.getByLabel('最大输出长度').fill('8192')
+  await page.getByLabel('思考强度',{exact:true}).fill('high')
+  await page.getByLabel('自定义字段名').fill('options.effort')
+  await button('保存设置').click()
+  assert.equal(await title('选择模型').innerText(), '绘星')
+  await page.locator('.composer input[type=file]').setInputFiles({ name: 'reference.png',mimeType:'image/png', buffer:await page.locator('.brand').screenshot() })
+  await page.locator('.attachments img').waitFor()
+  await type('蓝色圆环')
+  await words('处理完成').first().waitFor()
+  await words('96 粒子').waitFor()
+  assert.equal(modelRequests, 1)
+  assert.equal(commands[0].model, 'custom')
+  assert.ok(!JSON.stringify(commands[0]).includes('绘星'))
+  assert.equal((await page.locator('.answer-name').first().innerText()).trim(), '绘星')
+  assert.equal(commands[0].options.effort, 'high')
+  assert.equal(commands[0].max_tokens, 8192)
+  assert.ok(commands[0].messages.at(-1).content.at(-1).image_url.url.startsWith('data:image/png'))
+  assert.ok(commands[1].messages.at(-1).content.includes('预览通过'))
+  await type('修改采样数')
+  await words('72 粒子').waitFor()
+  await words('处理完成').nth(1).waitFor()
+  await type('等待打断')
+  await words('开始生成').waitFor()
+  await type('改为问答')
+  await words('已响应插话').waitFor()
+  await words('已插话，保留上次修改').waitFor()
+  assert.equal(await frame.evaluate(() => performance.timeOrigin), ready)
+  await title('用量统计').click()
+  await page.locator('.usage-detail').nth(5).waitFor()
+  assert.equal(await page.locator('.usage-detail b').first().innerText(), '绘星')
+  await title('关闭').click()
+  console.log('Verified custom provider, models, vision, edit, interruption and usage')
+  await page.locator('textarea').fill('保留此草稿')
+  await words('已保存').waitFor()
+  await page.reload()
+  await words('72 粒子').waitFor()
+  assert.equal(await page.locator('textarea').inputValue(), '保留此草稿')
+  assert.equal(await title('选择模型').innerText(), '绘星')
+  assert.equal(await title('显示网格').getAttribute('aria-pressed'), 'false')
+  await words('已响应插话').waitFor()
+  const other = await context.newPage()
+  await other.goto(start)
+  await other.getByTitle('新建对话').click()
+  await other.locator('textarea').fill('第二个项目')
+  await other.getByText('已保存',{exact:true}).waitFor()
+  await page.locator('textarea').fill('还是原来这个项目')
+  await words('已保存').waitFor()
+  await title('历史对话').click()
+  assert.equal(await page.locator('.history-record').count(),2)
+  await title('关闭').click()
+  await other.close()
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('.dock-workspace[data-dock=bottom]').waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.deepEqual(errors, [])
+  assert.deepEqual(missing, [])
+  console.log('Verified persistence, concurrent tab index, mobile and subdirectory assets')
+} finally {
+  await browser.close()
+  site.close()
+  api.close()
+}

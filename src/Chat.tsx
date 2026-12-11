@@ -1,0 +1,181 @@
+import { memo, useEffect, useRef, useState } from 'react'
+import Markdown from 'react-markdown'
+import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
+import { change, configure, currentProject, flash, open, send, stop, switchProject, useWorkspace } from './workspace.ts'
+import { type Entry, message, modelLabel } from './types.ts'
+import { Icon, number } from './ui.tsx'
+import { DockButton } from './Dock.tsx'
+import { totals } from './Dialogs.tsx'
+
+const prompts = [
+  [Palette, '把星环改成日落配色', '把当前星环改成琥珀橙到玫瑰粉的日落渐变，保留运动轨迹。', '日落配色'],
+  [Orbit, '生成双螺旋星轨', '生成两股交织上升的蓝紫色双螺旋星轨，点缀少量流星，循环播放。', '双螺旋'],
+  [WandSparkles, '设计一个魔法阵', '设计一个逐层展开的金色魔法阵，带有发光符文和散落的星屑。', '魔法阵'],
+] as const
+
+function Constellation() {
+  return <svg className="constellation" viewBox="0 0 124 88" aria-hidden>
+    <defs>
+      <radialGradient id="halo"><stop stopColor="currentColor" stopOpacity=".12"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/></radialGradient>
+    </defs>
+    <ellipse cx="62" cy="43" rx="58" ry="43" fill="url(#halo)"/>
+    <g transform="translate(61 44) rotate(-25)">
+      <ellipse rx="46" ry="14" stroke="currentColor" strokeOpacity=".52" strokeWidth="1" fill="none" strokeDasharray="1 3"/>
+      <ellipse rx="38" ry="23" stroke="currentColor" strokeOpacity=".27" strokeWidth=".9" fill="none" strokeDasharray="2 4"/>
+      <circle cx="46" cy="0" r="2.4" fill="currentColor"/><circle cx="-33" cy="-11" r="2.3" fill="currentColor"/>
+      <circle cx="-17" cy="21" r="1.6" fill="currentColor"/>
+    </g>
+    <path d="M60 19Q63 40 82 43Q63 46 60 67Q57 46 38 43Q57 40 60 19" fill="currentColor"/>
+    <path d="M83 12Q84 20 91 21Q84 22 83 30Q82 22 75 21Q82 20 83 12M32 55Q33 61 39 62Q33 63 32 69Q31 63 25 62Q31 61 32 55" fill="currentColor"/>
+    <g fill="currentColor"><circle cx="44" cy="18" r="1.6"/><circle cx="91" cy="55" r="1.4"/><circle cx="104" cy="44" r=".9"/><circle cx="14" cy="46" r="1"/><circle cx="75" cy="68" r="1.3"/></g>
+  </svg>
+}
+function Welcome({ choose }: { choose(text: string): void }) {
+  const { project } = useWorkspace()
+  return <div className="welcome">
+    <Constellation/>
+    <h2>想做什么粒子特效？</h2>
+    <p>描述你的想法，或上传一张参考图。</p>
+    <div className="prompts">
+      {prompts.slice(project.source.includes('stardust') ? 0 : 1).map(([Glyph, label, text, short]) =>
+        <button key={label} aria-label={label} onClick={() => choose(text)}><Glyph/><span>{label}</span><span className="short">{short}</span><ArrowUpRight/></button>)}
+    </div>
+  </div>
+}
+
+const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string }) {
+  const { role, text, images, detail, model, version } = entry
+  if (role === 'user') return <div className="user-bubble">
+    {images?.map((url,i) => <img src={url} key={i} alt="参考图"/>)}{text}</div>
+  if (role === 'assistant') return <div className="answer">
+    <div className="answer-name" title={model}><Sparkles/> {label || 'ParticleAgent'}</div>
+    <Markdown skipHtml components={{ img: () => null, a: ({children}) => <span>{children}</span> }}>{text}</Markdown>
+  </div>
+  return <div className={'event ' + role}>
+    {role === 'error' ? <CircleAlert/> : role === 'action' ? <Check/> : <CircleCheck/>}
+    <span>{text}{detail && <small>{detail}</small>}</span>
+    {version && <button className="link" onClick={() => open('versions')}>查看版本</button>}
+  </div>
+})
+
+function ModelPicker() {
+  const { settings } = useWorkspace()
+  const [menu, toggle] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) toggle(false) }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [])
+  return <div ref={ref} className="model-picker" onKeyDown={e => { if (e.key === 'Escape') toggle(false) }}>
+    <button aria-expanded={menu} title="选择模型" onClick={() => settings.models.length ? toggle(!menu) : open('settings')}>
+      <Cpu/><span title={settings.current}>{modelLabel(settings, settings.current) || '选择模型'}</span><ChevronDown/></button>
+    {menu && <div className="popover model-list">
+      {settings.models.map(m => <button key={m.id} onClick={() => { configure({ ...settings, current: m.id }); toggle(false) }}>
+        <Cpu/><span title={m.id}>{m.alias || m.id}{m.alias && <small>{m.id}</small>}</span>{m.id === settings.current && <Check className="accent"/>}</button>)}
+      <button onClick={() => { toggle(false); open('settings') }}><Settings2/>管理模型</button>
+    </div>}
+  </div>
+}
+
+function asImage(file: File): Promise<string> {
+  if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type) || file.size > 4 * 1024 * 1024)
+    throw new Error('请选择小于 4 MB 的 PNG、JPEG、WebP 或 GIF')
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export function Chat() {
+  const { project, stream, settings } = useWorkspace()
+  const { draft, images, entries, usage } = project
+  const input = useRef<HTMLTextAreaElement>(null)
+  const attach = useRef<HTMLInputElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const pending = !!draft.trim() || !!images.length
+  const model = settings.models.find(m => m.id === settings.current)
+  const summary = totals(usage)
+  const last = usage.at(-1)
+  useEffect(() => {
+    const elem = scroll.current!
+    if (follow.current) elem.scrollTop = elem.scrollHeight
+  }, [stream, entries])
+  useEffect(() => {
+    const el = input.current!
+    el.style.height = 'auto'
+    if (draft) el.style.height = el.scrollHeight + 'px'
+  }, [draft])
+  useEffect(() => { follow.current = true; scroll.current!.scrollTop = scroll.current!.scrollHeight }, [project.id])
+  function submit() {
+    follow.current = true
+    void send()
+  }
+  async function add(files: File[]) {
+    if (!model?.vision) {
+      open('settings')
+      flash('请为当前模型启用图片输入')
+      return
+    }
+    if (files.length + images.length > 3) return flash('每条消息最多添加 3 张参考图')
+    try {
+      const data = await Promise.all(files.map(asImage))
+      const current = currentProject()
+      if (current.id !== project.id) return
+      if (current.images.length + data.length > 3) return flash('每条消息最多添加 3 张参考图')
+      change({ images: current.images.concat(data) })
+    }
+    catch (e) { flash(message(e)) }
+  }
+  return <section className="panel chat">
+    <header className="panel-head" data-drag>
+      <GripVertical className="handle"/><MessageSquare className="accent"/><h2>对话</h2>
+      <span className="grow"/>
+      <Icon title="历史对话" onClick={() => open('history')}><History/></Icon>
+      <Icon title="新建对话" onClick={() => switchProject()}><Plus/></Icon>
+      <span className="divider"/><DockButton/>
+    </header>
+    <div className="conversation" ref={scroll} onScroll={e => {
+      const el = e.currentTarget
+      follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 45
+    }}>
+      {!entries.length && <Welcome choose={draft => { change({ draft }); input.current?.focus() }}/>}
+      {entries.map(entry => <Row key={entry.id} entry={entry} label={entry.model && modelLabel(settings, entry.model)}/>)}
+      {stream && <div className="working">
+        {stream.text && <div className="answer">{stream.text}</div>}
+        <div className="event"><LoaderCircle className="spin"/>{stream.action || '正在思考…'}</div>
+        {stream.code && <pre>{stream.code.slice(-240)}</pre>}
+      </div>}
+    </div>
+    <div className="composer-wrap">
+      {last && <button className="compact-usage" onClick={() => open('usage')}>{summary.estimated && '≈ '}{number(summary.total)} tokens <span>·</span> {last.tokensPerSecond.toFixed(1)} t/s</button>}
+      <div className="composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void add([...e.dataTransfer.files]) }}>
+        {!!images.length && <div className="attachments">{images.map((url, i) => <div key={i}><img src={url} alt="参考图"/>
+          <Icon title="移除图片" onClick={() => change({ images: images.filter((_, n) => n !== i) })}><X/></Icon></div>)}</div>}
+        <textarea rows={1} aria-label="消息" ref={input} value={draft} placeholder={stream ? '随时插话，发送后将中断当前任务…' : '描述你想要的粒子特效…'}
+          onChange={e => change({ draft: e.target.value })}
+          onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void add([...e.clipboardData.files]) } }}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); submit() }
+            if (e.key === 'Escape' && stream) stop()
+          }}/>
+        <div className="composer-bar">
+          <input ref={attach} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={e => {
+            void add([...(e.target.files ?? [])]); e.target.value = ''
+          }}/>
+          <Icon title="添加参考图" onClick={() => {
+            if (model?.vision) attach.current?.click()
+            else { open('settings'); flash('请为当前模型启用图片输入') }
+          }}><ImagePlus/></Icon>
+          <span className="divider"/><ModelPicker/>
+          <span className="grow"/>
+          {stream && <Icon title="停止" className="stop" onClick={() => stop()}><Square fill="currentColor"/></Icon>}
+          {(!stream || pending) && <Icon title={stream ? '插话并发送' : '发送'} className="submit" disabled={!pending} onClick={submit}><ArrowUp/></Icon>}
+        </div>
+      </div>
+    </div>
+  </section>
+}
