@@ -77,6 +77,9 @@ function Usage() {
       {records.map((r,i) => <div className="usage-detail" key={i}>
         <b title={r.model}>{modelLabel(settings, r.model)}</b><small>{timestamp(r.at)}{r.partial && ' · 未完成'}</small>
         <span>{r.estimated && '≈ '}↑ {number(r.input)}　↓ {number(r.output)}　{(r.cacheReported ?? r.cached > 0) && <>缓存 {number(r.cached)}　</>}{r.tokensPerSecond.toFixed(1)} t/s　首字 {(r.firstTokenMs / 1000).toFixed(2)} s</span>
+        {!!(r.compressedTurns || r.compressedRounds) && <span>
+          已压缩 {[r.compressedTurns && r.compressedTurns + ' 轮历史对话', r.compressedRounds && r.compressedRounds + ' 轮工具记录'].filter(Boolean).join('、')}
+        </span>}
       </div>)}
     </div>
   </ModalFrame>

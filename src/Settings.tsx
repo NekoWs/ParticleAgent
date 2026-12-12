@@ -1,15 +1,39 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Eye, EyeOff, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { listModels, type Model } from './api.ts'
 import { EffortInput } from './EffortInput.tsx'
+import { formatTokenLimit, parseTokenLimit } from './tokens.ts'
 import { defaultFilmstripFrames, maxFilmstripFrames } from './viewer-protocol.ts'
 import { defaultModel, message, type Settings } from './types.ts'
 import { open, configure, localModel, localURL, useWorkspace } from './workspace.ts'
 import { Icon, ModalFrame } from './ui.tsx'
 
+type LimitField = 'context' | 'output'
+type LimitDraft = Partial<Record<LimitField, string>>
+
+function readLimits(model: Model, draft?: LimitDraft): Pick<Model, LimitField> | { field: LimitField; error: string } {
+  const context = draft?.context === undefined ? model.context : parseTokenLimit(draft.context)
+  const output = draft?.output === undefined ? model.output : parseTokenLimit(draft.output)
+  if (context === undefined) return { field: 'context', error: '请输入有效的上下文长度，例如 256K、1.5M 或 262144。' }
+  if (!Number.isSafeInteger(context) || context < 512) return { field: 'context', error: '上下文长度至少为 512 个 token。' }
+  if (output === undefined) return { field: 'output', error: '请输入有效的最大输出长度，例如 192K、1.5M 或 196608。' }
+  if (!Number.isSafeInteger(output) || output < 1) return { field: 'output', error: '最大输出长度至少为 1 个 token。' }
+  if (output >= context) return { field: 'output', error: '最大输出长度须小于上下文长度。' }
+  return { context, output }
+}
+
 export function ModelSettings() {
   const { settings } = useWorkspace()
   const [data, setData] = useState(settings)
+  const [limitDrafts, setLimitDrafts] = useState(() => new Map<string, LimitDraft>())
+  const [invalidLimit, setInvalidLimit] = useState<{ field: LimitField; error: string }>()
+  const limitHint = useId()
+  const limitError = useId()
+  const contextInput = useRef<HTMLInputElement>(null)
+  const outputInput = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (invalidLimit) (invalidLimit.field === 'context' ? contextInput : outputInput).current?.focus()
+  }, [invalidLimit, data.current])
   const [visible, setVisible] = useState(false)
   const [name, setName] = useState('')
   const [alias, setAlias] = useState('')
@@ -24,7 +48,8 @@ export function ModelSettings() {
   const request = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => request.current?.abort(), [])
   const current = data.models.find(m => m.id === data.current)
-  const update = (patch: Partial<Settings>) => { setError(''); setData(d => ({ ...d, ...patch })) }
+  const clearError = () => { setError(''); setInvalidLimit(undefined) }
+  const update = (patch: Partial<Settings>) => { clearError(); setData(d => ({ ...d, ...patch })) }
   const changeModel = (patch: Partial<Model>, id = data.current) => update({ models: data.models.map(m => m.id === id ? { ...m, ...patch } : m) })
 
   function add() {
@@ -38,18 +63,20 @@ export function ModelSettings() {
     setAlias('')
   }
   function switchSource(local: boolean) {
+    if (data.local === local) return
     request.current?.abort()
     setBusy(false)
     setName('')
     setAlias('')
     setNotice('')
+    setLimitDrafts(new Map())
     const initial = local && localModel ? [defaultModel(localModel)] : []
     if (settings.local === local) update(settings)
     else update({ local, baseUrl: '', apiKey: '', current: initial[0]?.id || '', models: initial })
   }
 
   async function fetchList() {
-    setError('')
+    clearError()
     setBusy(true)
     setNotice('')
     const controller = request.current = new AbortController()
@@ -73,13 +100,21 @@ export function ModelSettings() {
       }
     } catch { return setError('请输入完整的 HTTP 或 HTTPS API 地址') }
     if (!current) return setError('请获取模型或输入模型 ID 并添加')
-    const bad = data.models.find(m => !Number.isSafeInteger(m.context) || !Number.isSafeInteger(m.output) || m.context < 512 || m.output <= 0 || m.output >= m.context)
-    if (bad) return setError(bad.id + ' 的上下文长度至少 512，输出长度须为更小的正整数')
+    const models: Model[] = []
+    for (const model of data.models) {
+      const limits = readLimits(model, limitDrafts.get(model.id))
+      if ('error' in limits) {
+        setData(d => ({ ...d, current: model.id }))
+        setError('')
+        return setInvalidLimit(limits)
+      }
+      models.push({ ...model, ...limits, alias: model.alias?.trim() })
+    }
     const invalidFrames = data.models.find(m => m.vision && m.filmstripFrames !== undefined &&
       (!Number.isInteger(m.filmstripFrames) || m.filmstripFrames < 1 || m.filmstripFrames > maxFilmstripFrames))
     if (invalidFrames) return setError(invalidFrames.id + ' 的胶片条帧数应为 1–' + maxFilmstripFrames + ' 的整数')
     if (current.effort && !current.effortField.trim()) return setError('请填写思考强度对应的字段名')
-    configure({ ...data, models: data.models.map(m => ({ ...m, alias: m.alias?.trim() })),
+    configure({ ...data, models,
       apiKey: data.apiKey.trim(), baseUrl: data.baseUrl.trim() })
   }
   return <ModalFrame title="模型设置">
@@ -115,6 +150,11 @@ export function ModelSettings() {
             <input aria-label={m.id + ' 的模型别名'} value={m.alias ?? ''} maxLength={64} placeholder="使用原 ID" onChange={e => changeModel({alias:e.target.value}, m.id)}/>
             <Icon title={'移除 ' + m.id} onClick={() => {
               const models = data.models.filter(item => item !== m)
+              setLimitDrafts(drafts => {
+                const next = new Map(drafts)
+                next.delete(m.id)
+                return next
+              })
               update({ models, current: m === current ? models[0]?.id || '' : data.current })
             }}><Trash2/></Icon>
           </div>)}
@@ -128,10 +168,31 @@ export function ModelSettings() {
       </section>
       {current && <section className="model-options">
         <div className="model-target">当前模型 <strong>{current.alias?.trim() || current.id}</strong>{current.alias?.trim() && <small>{current.id}</small>}</div>
-        <label className="toggle-label"><input type="checkbox" checked={current.vision} onChange={e => changeModel({ vision: e.target.checked })}/>支持图片输入和预览截图</label>
+        <label className="toggle-label">
+          <input type="checkbox" checked={current.vision} onChange={e => changeModel({ vision: e.target.checked })}/>
+          <span className="toggle-box" aria-hidden="true"><Check/></span>
+          支持图片输入和预览截图
+        </label>
+        <div className="token-limits">
+          <div className="form-pair">
+            {(['context', 'output'] as const).map(field => <label key={field}>
+              {field === 'context' ? '上下文长度' : '最大输出长度'}
+              <input type="text" autoComplete="off" spellCheck={false}
+                ref={field === 'context' ? contextInput : outputInput}
+                aria-invalid={invalidLimit?.field === field || undefined}
+                aria-describedby={invalidLimit?.field === field ? `${limitHint} ${limitError}` : limitHint}
+                value={limitDrafts.get(current.id)?.[field] ?? formatTokenLimit(current[field])}
+                onChange={e => {
+                  const value = e.target.value
+                  clearError()
+                  setLimitDrafts(drafts => new Map(drafts).set(current.id, { ...drafts.get(current.id), [field]: value }))
+                }}/>
+            </label>)}
+          </div>
+          {invalidLimit && <p id={limitError} role="alert" className="token-limit-error">{invalidLimit.error}</p>}
+          <p id={limitHint} className="hint">支持纯数字和 K、M 后缀，例如 256K、192K、1.5M。1K = 1024，1M = 1048576。</p>
+        </div>
         <div className="form-pair">
-          <label>上下文长度<input type="number" min={512} value={current.context || ''} onChange={e => changeModel({ context: Number(e.target.value) })}/></label>
-          <label>最大输出长度<input type="number" min={1} value={current.output || ''} onChange={e => changeModel({ output: Number(e.target.value) })}/></label>
           <EffortInput key={current.id} value={current.effort} onChange={effort => changeModel({ effort })}/>
           <label>自定义字段名<input value={current.effortField} onChange={e => changeModel({ effortField: e.target.value })}/></label>
         </div>

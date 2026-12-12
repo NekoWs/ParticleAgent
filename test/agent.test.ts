@@ -9,7 +9,7 @@ import { patch, readPage } from '../src/patch.ts'
 import { parseSkill } from '../src/skill.ts'
 import { cacheSummary, defaultModel, restoreSettings, type Entry } from '../src/types.ts'
 
-const model = defaultModel('example')
+const model = { ...defaultModel('example'), vision:false }
 const user: Entry = { id: '1', role: 'user', text: '写一个蓝色圆环。' }
 const connection = { baseUrl: 'https://example.invalid', apiKey: '' }
 const skill = readFileSync(new URL('../assets/Design-Particle-VFX-v5.1.zip', import.meta.url))
@@ -25,7 +25,10 @@ test('small first request and bounded history, no full skill or historical image
   const old = Array.from({length: 80}, (_,i): Entry => ({ role: i%2 ? 'assistant' : 'user', id: String(i),
     text: 'a'.repeat(3000), images: ['previous-image'] }))
   const context = initialMessages(old, user, 'x'.repeat(9000), model, tools)
-  assert.ok(context.length <= 8)
+  assert.equal(context.length, 11)
+  assert.equal(context[1].role, 'user')
+  assert.match(String(context[1].content), /早期对话摘录/)
+  assert.equal(context[2].content, old.at(-8)?.text)
   assert.ok(!JSON.stringify(context).includes('previous-image'))
   assert.equal(context[0].content, system)
   assert.throws(() => initialMessages([], { ...user, images:['image'] }, '', model, tools), /图片/)
@@ -474,4 +477,66 @@ test('a model without image support cannot trigger capture by inventing a tool c
   t.mock.method(globalThis,'fetch',async () => ++step === 1 ? reply('',call('snapshot',{frames:10})) : reply('不支持图片'))
   await runAgent(connection,model,[],user,hooks,new AbortController().signal)
   assert.equal(capture.mock.callCount()+filmstrip.mock.callCount(),0)
+})
+
+test('long tasks retire screenshots after one observation without losing the tool response', async t => {
+  const {hooks} = harness('abc')
+  let step = 0
+  t.mock.method(globalThis,'fetch',async (_url: URL, init: RequestInit) => {
+    const {messages} = JSON.parse(String(init.body))
+    if (++step === 1) return reply('', call('snapshot',{}))
+    if (step === 2) {
+      assert.match(JSON.stringify(messages),/data:image\/png/)
+      return reply('', call('read',{}))
+    }
+    assert.doesNotMatch(JSON.stringify(messages),/data:image\/png/)
+    assert.match(JSON.stringify(messages),/当前预览帧/)
+    return reply('完成')
+  })
+  await runAgent(connection, defaultModel('example'), [], user, hooks, new AbortController().signal)
+  assert.equal(step,3)
+})
+
+test('the agent reduces max_tokens before truncating a recent turn or current request', async t => {
+  const {hooks} = harness()
+  const large = '字'.repeat(55000) + '保留末尾'
+  const history: Entry[] = [{id:'a',role:'user',text:large},{id:'b',role:'assistant',text:'知道了'}]
+  t.mock.method(globalThis,'fetch',async (_url: URL, init: RequestInit) => {
+    const {messages,tools,max_tokens} = JSON.parse(String(init.body))
+    assert.equal(messages[1].content,large)
+    assert.equal(messages.at(-1).content,'只解释上轮要求')
+    assert.ok(max_tokens < model.output && max_tokens > 128)
+    assert.ok(max_tokens + Math.ceil(estimatedInput(messages,tools)*1.3) <= model.context)
+    return reply('完成')
+  })
+  await runAgent(connection, model, history, {...user,text:'只解释上轮要求'}, hooks, new AbortController().signal)
+})
+
+test('an evicted read cannot authorize an edit even with a newer read on the same revision', async t => {
+  const source = 'UNIQUE' + 'a'.repeat(15000)
+  const {hooks} = harness(source)
+  const compressed: number[] = []
+  let step = 0
+  t.mock.method(globalThis,'fetch',async (_url: URL, init: RequestInit) => {
+    const {messages,tools} = JSON.parse(String(init.body))
+    if (++step <= 4) return reply('',call('read',{column:(step-1)*3600+1}))
+    if (step === 5) {
+      assert.doesNotMatch(JSON.stringify(messages),/UNIQUE/)
+      assert.ok(tools.some((tool:{function:{name:string}}) => tool.function.name === 'edit'))
+      return reply('',call('edit',{changes:[{old:'UNIQUE',replacement:'changed'}]}))
+    }
+    if (step === 6) {
+      assert.match(messages.at(-1).content,/超出已读范围/)
+      return reply('',call('read',{column:1}))
+    }
+    if (step === 7) return reply('',call('edit',{changes:[{old:'UNIQUE',replacement:'changed'}]}))
+    return reply('完成')
+  })
+  const result = await runAgent(connection, {...model,context:4800,output:1024}, [], {...user,text:'只改首行'},
+    {...hooks, usage(value) { compressed.push(value.compressedRounds ?? 0) }}, new AbortController().signal)
+  assert.equal(step,8)
+  assert.ok(compressed[4] > 0)
+  assert.equal(compressed.at(-1),0)
+  assert.deepEqual(result,{wrote:true,error:''})
+  assert.equal(hooks.source(),source.replace('UNIQUE','changed'))
 })

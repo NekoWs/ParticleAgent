@@ -5,6 +5,7 @@ import { explainIssue, unwrapDocument } from './diagnostics.ts'
 import { patch, readPage, type ReadRange } from './patch.ts'
 import { defaultFilmstripFrames, maxFilmstripFrames, type Filmstrip, type FilmstripOptions } from './viewer-protocol.ts'
 import { CycleGuard, mergeEdits } from './tool-plan.ts'
+import { WorkContext } from './context.ts'
 import { designBrief, syntaxBrief } from './design.ts'
 
 export const system = '你是 ParticleAgent，编辑 ParticleDrawing .mcfunction。改动前简短回应。已有代码先 read 再 edit，空文件用 write。写入自动校验，报错重新 read 修复，完成后简述结果。只查缺失语法，资料足够就动手。问答直接答。'
@@ -70,30 +71,21 @@ function callArg(arg: unknown, allowEmpty = false) {
   return arg
 }
 
+function taskMessages(user: Entry, source: string, model: Model, error?: string, guidance?: string) {
+  if (user.images?.length && !model.vision) throw new Error('请启用图片输入，或移除图片')
+  const info = source.trim() ? '当前 ' + source.split('\n').length + ' 行。' +
+    (source.length > 3600 ? '可用 read(find) 定位。' : '') +
+    (error ? '\n编辑器报错：' + error.slice(0, 480) : '') : ''
+  const metadata = [guidance, info].filter(Boolean).join('\n')
+  const text = metadata ? metadata + '\n\n请求：' + user.text : user.text
+  const current: Message = { role:'user', content:user.images?.length
+    ? [{ type:'text', text }, ...user.images.map(url => ({ type:'image_url' as const, image_url:{url} }))]
+    : text }
+  return [{ role:'system', content:system } as Message, current]
+}
+
 export function initialMessages(history: Entry[], user: Entry, source: string, model: Model, tools: Tool[], error?: string) {
-  const context: Message[] = [{ role: 'system', content: system }]
-  const inputs = user.images?.length
-  if (inputs && !model.vision) throw new Error('请启用图片输入，或移除图片')
-  const current: Message = { role: 'user', content: inputs
-    ? [{ type: 'text', text: user.text }, ...user.images!.map(url => ({ type: 'image_url' as const, image_url: { url } }))]
-    : user.text }
-  const remaining = model.context - model.output
-  const recent: Message[] = []
-  const previous = history.filter(e => e.text && (e.role === 'user' || e.role === 'assistant')).slice(-6)
-  for (const item of previous.reverse()) {
-    const entry: Message = { role: item.role === 'user' ? 'user' : 'assistant', content: item.text.slice(0, 480) }
-    if (estimatedInput([...context, entry, ...recent, current], tools) > remaining * 0.8) break
-    recent.unshift(entry)
-  }
-  while (recent[0]?.role === 'assistant') recent.shift()
-  if (source.trim()) {
-    const content = '当前 ' + source.split('\n').length + ' 行。' + (source.length > 3600 ? '可用 read(find) 定位。' : '') + (error ? '\n编辑器报错：' + error.slice(0, 480) : '')
-    if (estimatedInput([...context, { role: 'system', content }, ...recent, current], tools) < remaining)
-      current.content = typeof current.content === 'string'
-        ? content + '\n\n请求：' + current.content
-        : [{ type: 'text', text: content }, ...(current.content ?? [])]
-  }
-  return [...context, ...recent, current]
+  return new WorkContext(history).pack(taskMessages(user, source, model, error), tools, [], model, 1.3, () => {}).messages
 }
 
 export async function runAgent(connection: Connection, model: Model, history: Entry[], user: Entry, hooks: Hooks, signal: AbortSignal) {
@@ -102,6 +94,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
   const frameCount = model.filmstripFrames ?? defaultFilmstripFrames
   const availableTools = (read: boolean) => modelTools(model.vision, exists(), read, hooks.source().length > 3600, frameCount)
   const rounds: Message[][] = []
+  const context = new WorkContext(history)
   const reads = new Map<Message[], (ReadRange & { revision: number })[]>()
   const queries = new Map<Message[], Set<string>>()
   let permitted: ReadRange[] = []
@@ -164,7 +157,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
         if (!duplicate) reads.set(round, [...reads.get(round) ?? [], { from, to, revision: hooks.revision() }])
         const issue = hooks.diagnostic(code)
         result = (issue ? '编辑器报错：' + explainIssue(code, issue).slice(0, 480) + '\n' : '') +
-          (duplicate ? '该范围已读，原文未变，可直接 edit。' : content || '空')
+          (duplicate ? '该范围已读。原文仍可见时可直接 edit，已压缩则重新 read。' : content || '空')
         detail = find ? '定位 ' + find.slice(0, 64) : '从第 ' + line + ' 行开始'
       } else if (name === 'snapshot' && model.vision) {
         if (args.timeline === true || args.frames !== undefined || args.start !== undefined || args.end !== undefined) {
@@ -252,6 +245,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
         rounds.length = 0
         reads.clear()
         queries.clear()
+        context.reset()
         failedDrafts.length = 0
         misses = 0
       }
@@ -262,21 +256,18 @@ export async function runAgent(connection: Connection, model: Model, history: En
       // Keep history and the task introduction byte-identical between tool
       // calls. Fresh diagnostics are appended in tool results, never spliced in.
       if (prefix?.revision !== revision) {
-        const messages = initialMessages(history, user, hooks.source(), model, tools, rounds.length ? undefined : issue)
-        if (brief && verified !== revision) {
-          const syntax = exists() && !error ? '' : '\n' + syntaxBrief(user.text)
-          messages[0] = { role: 'system', content: system + '\n' + brief + syntax }
-        }
+        const guidance = brief && verified !== revision
+          ? brief + (exists() && !error ? '' : '\n' + syntaxBrief(user.text)) : ''
+        const messages = taskMessages(user, hooks.source(), model, rounds.length ? undefined : issue, guidance)
         prefix = { revision, messages }
       }
       const base = prefix.messages
-      let messages = [...base, ...rounds.flat()]
-      while (rounds.length > 1 && estimatedInput(messages, tools) * budgetScale + model.output > model.context) {
-        const oldest = rounds.shift()!
-        reads.delete(oldest)
-        queries.delete(oldest)
-        messages = [...base, ...rounds.flat()]
-      }
+      const { messages, compressedTurns, compressedRounds } = context.pack(base, tools, rounds, model, budgetScale, removed => {
+        reads.delete(removed)
+        queries.delete(removed)
+      })
+      const usageWithContext = (usage: Usage) => compressedTurns || compressedRounds
+        ? { ...usage, compressedTurns, compressedRounds } : usage
       permitted = ranges()
       tools = availableTools(permitted.length > 0)
       const estimate = estimatedInput(messages, tools)
@@ -309,9 +300,10 @@ export async function runAgent(connection: Connection, model: Model, history: En
             }
           }
         }
-      }, usage => hooks.usage(usage, true))
+      }, usage => hooks.usage(usageWithContext(usage), true))
       signal.throwIfAborted()
-      hooks.usage(completion.usage)
+      hooks.usage(usageWithContext(completion.usage))
+      context.retireScreenshots(rounds.at(-1))
       budgetScale = Math.max(budgetScale, completion.usage.input / estimate * 1.08)
       const { text, calls, finish } = completion
       hooks.stream('', '', '')
@@ -343,9 +335,12 @@ export async function runAgent(connection: Connection, model: Model, history: En
       if (!hasAnswer) reply('我会先' + (names[calls[0].function.name] ?? '检查当前效果') + '，再根据预览确认结果。')
       cycles.observe(calls, revision)
       const reading = calls.filter(c => c.function.name === 'read').length
-      const overhead = estimatedInput(base, availableTools(true)) + 180 + estimatedTokens(issue?.slice(0, 480) ?? '')
-      readBudget = Math.max(128, Math.floor((model.context / budgetScale - overhead - 256) / Math.max(1, reading)))
       const round: Message[] = [{ role: 'assistant', content: text || null, tool_calls: calls }]
+      if (reading) {
+        const overhead = estimatedInput([...base, ...round], availableTools(true)) + 180 +
+          reading * (48 + estimatedTokens(issue?.slice(0, 480) ?? ''))
+        readBudget = Math.max(128, Math.floor((model.context / budgetScale - overhead - 256) / reading))
+      }
       const images: string[] = []
       let mutation: Message | undefined
       const seen = new Set<string>()
@@ -376,6 +371,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
           reads.delete(previous)
         }
         rounds.length = 0
+        context.reset()
         round[0].tool_calls = calls.map(c => ['write', 'edit'].includes(c.function.name) && c.function.arguments.length > 500
           ? { ...c, function: { name: c.function.name, arguments: '{}' } } : c)
       }

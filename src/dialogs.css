@@ -57,8 +57,21 @@ dialog select { appearance: none; padding-right: 30px; text-overflow: ellipsis; 
 .model-rows .icon-btn svg { width: 15px; }
 .model-options { padding-top: 16px; border-top: 1px solid var(--edge); }
 .form-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
-.settings .toggle-label:not(.button) { flex-direction: row; align-items: center; cursor: pointer; }
-.toggle-label input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+.settings .toggle-label:not(.button) { position: relative; flex-direction: row; align-items: center; gap: 9px; min-height: 32px; cursor: pointer; }
+.toggle-label input { position: absolute; width: 18px; height: 18px; margin: 0; opacity: 0; cursor: inherit; }
+.toggle-box { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid #72798a; border-radius: 5px; background: #13151b; color: #22291b; }
+.toggle-box svg { width: 13px; height: 13px; stroke-width: 2.75; visibility: hidden; }
+.toggle-label:hover .toggle-box { border-color: var(--accent); }
+.toggle-label input:checked + .toggle-box { background: var(--accent); border-color: var(--accent); }
+.toggle-label input:checked + .toggle-box svg { visibility: visible; }
+.toggle-label input:focus-visible + .toggle-box { outline: 2px solid var(--accent); outline-offset: 3px; }
+.token-limits { display: grid; gap: 6px; }
+.token-limits input[aria-invalid=true] { border-color: #ffa6a1; }
+.token-limit-error { color: #ffa6a1; font-size: 12px; line-height: 1.55; }
+@media (forced-colors: active) {
+  .toggle-label input { position: static; opacity: 1; }
+  .toggle-box { display: none; }
+}
 .hint { font-size: 12px; color: var(--muted); line-height: 1.65; }
 .settings .problem { overflow-wrap: anywhere; font-size: 13px; }
 .settings .import { cursor: pointer; }

@@ -1,11 +1,12 @@
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, ListCollapse, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
-import { change, configure, currentProject, flash, open, send, stop, switchProject, useWorkspace } from './workspace.ts'
+import { change, configure, currentProject, flash, open, send, stop, switchProject, useWorkspace, type Stream } from './workspace.ts'
 import { type Entry, message, modelLabel } from './types.ts'
 import { Icon, number } from './ui.tsx'
 import { DockButton } from './Dock.tsx'
 import { totals } from './Dialogs.tsx'
+import { compactTokens } from './tokens.ts'
 import { useExitPresence } from './presence.ts'
 import './reasoning.css'
 
@@ -113,6 +114,55 @@ const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string }
   </div>
 })
 
+type Turn = { id: string; entries: Entry[]; actions: Entry[] }
+
+function isToolEntry(entry: Entry) {
+  if (entry.version) return false
+  return entry.role === 'action' || entry.role === 'warning' ||
+    // Historic tool failures carry details. Run-level failures either have
+    // their own fixed status or carry only a message.
+    (entry.role === 'error' && !!entry.detail && entry.text !== '未通过校验' && entry.text !== '未提交，已保留草稿')
+}
+
+function groupTurns(entries: Entry[]): Turn[] {
+  const turns: Turn[] = []
+  let turn: Turn | undefined
+  for (const entry of entries) {
+    if (!turn || entry.role === 'user') {
+      turn = { id: entry.id, entries: [], actions: [] }
+      turns.push(turn)
+    }
+    turn.entries.push(entry)
+    if (isToolEntry(entry)) turn.actions.push(entry)
+  }
+  return turns
+}
+
+function TurnActions({ actions, active, expanded, toggle }: {
+  actions: Entry[]; active?: string; expanded: boolean; toggle(): void
+}) {
+  const id = useId()
+  const latest = actions.at(-1)
+  const text = active || latest?.text || ''
+  const tone = active ? '' : latest?.role ?? ''
+  const Glyph = active ? LoaderCircle : tone === 'error' || tone === 'warning' ? CircleAlert : Check
+  const count = actions.length + Number(!!active)
+  return <div className="turn-actions">
+    <button type="button" className="event turn-actions-toggle" data-tone={expanded ? undefined : tone}
+      aria-expanded={expanded} aria-controls={id}
+      aria-label={expanded ? '收起本轮操作' : '展开本轮操作：' + text}
+      title={expanded ? '收起本轮操作' : text} onClick={toggle}>
+      {expanded ? <ListCollapse aria-hidden="true"/> : <Glyph aria-hidden="true" className={active ? 'spin' : undefined}/>}
+      <span>{expanded ? '操作记录 · ' + count + ' 项' : text}</span>
+      <ChevronDown aria-hidden="true" className="turn-actions-arrow"/>
+    </button>
+    <div id={id} className="turn-actions-list" hidden={!expanded}>
+      {actions.map(entry => <Row key={entry.id} entry={entry}/>)}
+      {active && <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>{active}</div>}
+    </div>
+  </div>
+}
+
 function ModelPicker() {
   const { settings } = useWorkspace()
   const [menu, toggle] = useState(false)
@@ -162,10 +212,14 @@ export function Chat() {
   const working = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [compact, setCompact] = useState(() => {
-    try { return localStorage.getItem('pa.foldTools') === 'true' } catch { return false }
+    try { return localStorage.getItem('pa.foldTools') !== 'false' } catch { return true }
   })
+  const [turnExpansion, setTurnExpansion] = useState<Record<string, boolean>>({})
+  const turns = useMemo(() => groupTurns(entries), [entries])
   function toggleTools() {
+    if (compact) follow.current = false
     setCompact(!compact)
+    setTurnExpansion({})
     try { localStorage.setItem('pa.foldTools', String(!compact)) } catch { /* Session only. */ }
   }
   const pending = !!draft.trim() || !!images.length
@@ -209,26 +263,42 @@ export function Chat() {
     <header className="panel-head" data-drag>
       <GripVertical className="handle"/><MessageSquare className="accent"/><h2>对话</h2>
       <span className="grow"/>
-      <Icon title={compact ? '展开工具提示' : '折叠工具提示'} aria-pressed={compact} onClick={toggleTools}><ListCollapse/></Icon>
+      <Icon title={compact ? '展开全部操作' : '收起全部操作'} onClick={toggleTools}><ListCollapse/></Icon>
       <Icon title="历史对话" onClick={() => open('history')}><History/></Icon>
       <Icon title="新建对话" onClick={() => switchProject()}><Plus/></Icon>
       <span className="divider"/><DockButton/>
     </header>
-    <div className="conversation" data-fold-tools={compact} ref={scroll} onScroll={e => {
+    <div className="conversation" ref={scroll} onScroll={e => {
       const el = e.currentTarget
       follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 45
     }}>
       {!entries.length && <Welcome choose={draft => { change({ draft }); input.current?.focus() }}/>}
-      {entries.map(entry => <Row key={entry.id} entry={entry} label={entry.model && modelLabel(settings, entry.model)}/>)}
-      {stream && <div className="working" ref={working}>
-        <Reasoning text={stream.reasoning} live/>
-        {stream.text && <div className="answer">{stream.text}</div>}
-        <div className="event"><LoaderCircle className="spin"/>{stream.action || '正在思考…'}</div>
-        {stream.code && <pre>{stream.code.slice(-240)}</pre>}
-      </div>}
+      {turns.map((turn, index) => {
+        const live: Stream | undefined = index === turns.length - 1 ? stream : undefined
+        const firstAction = turn.actions[0]
+        const expanded = turnExpansion[turn.id] ?? !compact
+        const actions = (firstAction || live?.action) &&
+          <TurnActions key="actions" actions={turn.actions} active={live?.action} expanded={expanded}
+            toggle={() => {
+              if (!expanded) follow.current = false
+              setTurnExpansion(previous => ({ ...previous, [turn.id]: !expanded }))
+            }}/>
+        return <Fragment key={turn.id}>
+          {turn.entries.map(entry => isToolEntry(entry)
+            ? entry === firstAction ? actions : null
+            : <Row key={entry.id} entry={entry} label={entry.model && modelLabel(settings, entry.model)}/>)}
+          {!firstAction && actions}
+          {live && <div className="working" ref={working}>
+            <Reasoning text={live.reasoning} live/>
+            {live.text && <div className="answer">{live.text}</div>}
+            {!actions && <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>正在思考…</div>}
+            {live.code && <pre>{live.code.slice(-240)}</pre>}
+          </div>}
+        </Fragment>
+      })}
     </div>
     <div className="composer-wrap">
-      {last && <button className="compact-usage" onClick={() => open('usage')}>{summary.estimated && '≈ '}{number(summary.total)} tokens <span>·</span> {last.tokensPerSecond.toFixed(1)} t/s</button>}
+      {last && <button className="compact-usage" title={(summary.estimated ? '≈ ' : '') + number(summary.total) + ' tokens'} onClick={() => open('usage')}>{summary.estimated && '≈ '}{compactTokens(summary.total)} tokens <span>·</span> {last.tokensPerSecond.toFixed(1)} t/s</button>}
       <div className="composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void add([...e.dataTransfer.files]) }}>
         {!!images.length && <div className="attachments">{images.map((url, i) => <div key={i}><img src={url} alt="参考图"/>
           <Icon title="移除图片" onClick={() => change({ images: images.filter((_, n) => n !== i) })}><X/></Icon></div>)}</div>}

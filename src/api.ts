@@ -46,6 +46,8 @@ export interface Usage {
   output: number
   cached: number
   cacheReported?: boolean
+  compressedTurns?: number
+  compressedRounds?: number
   reasoning: number
   estimated: boolean
   durationMs: number
