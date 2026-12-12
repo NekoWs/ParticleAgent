@@ -1,6 +1,6 @@
 # Kinetic Design and Smooth Exit Dynamics
 
-When a particle effect looks like static wallpaper, moves mechanically, or exits like a choppy slideshow fade, two mistakes account for 90% of cases. The idle phase relies on constant-speed rotation, and the exit uses `smoothstep`, which brings moving parts to a stop before they turn transparent. This guide gives formulas you can apply directly.
+When motion feels mechanical, check whether all layers share the same rhythm and whether the effect comes to a stop before it fades. Use the curves below to tune timing and overlap.
 
 > **Rule zero: Purpose Before Motion**
 > Before adding any animated layer, identify its physical or narrative purpose. Is it forming a shape through convergence, scattering sparks as components lock into place, conducting energy, or carrying dust along with a force field? Decorative petal curves and arbitrary rings compete with the subject when their movement has no cause. Around a complex subject, leave negative space and use sparse particles that respond to nearby events.
@@ -16,9 +16,9 @@ When a particle effect looks like static wallpaper, moves mechanically, or exits
 | **Components move independently** | The base, light column, and core do not respond to each other | Let the core swell and flash as the pulse reaches the top: `hit = smoothstep(0.78, 0.86, cycle) * (1 - smoothstep(0.88, 1.0, cycle));` |
 | **The entrance and settling motion feel weak** | Symmetric `smoothstep` throughout leaves no speed contrast or inertia | Start fast, ease out, and add one crisp overshoot and rebound: `ease_out = 1 - pow(1 - p, 3); over = 0.18 * exp(-6.5 * s) * sin(11 * s);` |
 
-### Three layers of motion for idle phases longer than 2 seconds
+### Three motion scales for a sustained idle phase
 
-Layer **at least three rhythms on different time scales** during the idle phase:
+Combine rhythms on different time scales when the idle phase needs to stay active. Leave quieter moments where the subject calls for them.
 
 1. **Slow layer (0.15–0.35 rad/s)**. Rotate the main base and large outer ring slowly in opposing directions at different rates to give the structure a sense of scale and weight.
 2. **Middle layer (1.2–2.5 s period)**. Let the core pulse in scale (±4–8%), rock gently, and vary in brightness so it feels like a living source of energy.
@@ -28,21 +28,23 @@ Layer **at least three rhythms on different time scales** during the idle phase:
 
 ## 2. Why does the exit feel stiff? (Two pitfalls and a four-step motion sequence)
 
-### ❌ Two exit patterns to avoid
+### Match the exit to the action
 
-1. **Avoid driving exit displacement or scale with `smoothstep`**. The derivative of `smoothstep` drops to zero at the end, so components drift apart or shrink, brake to a stop in midair, and only then turn transparent. The pause makes the exit look stiff and choppy.
-2. **Avoid moving every layer in lockstep or fading stationary parts**. When components begin and end their exits simultaneously, or disappear in place by lowering `alpha`, they look like textures being switched off.
+1. **Choose an exit curve based on the intended end velocity.** `smoothstep` slows to zero at both ends. Use it for a visible settle or a fade. For a fast departure, keep the motion going while alpha falls.
+2. **Stagger an exit that propagates across the structure.** Synchronized exits and stationary fades can suit a deliberate blackout or a soft ambient cue.
 
 ### ✅ Four steps for a smooth exit
 
 1. **Anticipation and destabilization (0.15–0.25 s)**. Add a small movement in the opposite direction before the breakup. Expand by about 10% before an implosion, or add a brief high-frequency tremor with `0.04 * sin(28 * sec)` before dispersal.
-2. **Staggered spatial cascade (Cascade Overlap)**. Group exits in an order that follows the physical action. The top core might collapse first, followed by the light column retracting downward and the base being flung outward from the inside. Offset adjacent phases by `0.15–0.28s` and **make them overlap** so each starts before the preceding layer finishes.
+2. **Staggered spatial cascade (Cascade Overlap)**. Group exits in an order that follows the physical action. The top core might collapse first, followed by the light column retracting downward and the base being flung outward from the inside. Offset adjacent phases by `0.15–0.28s` with overlap when the breakup should read as one continuous event.
 3. **Accelerate & Fade in Motion**.
-   - Use an **ease-in acceleration curve** for exit displacement, shrinkage, and fling motion: `q = clamp((sec - t_go) / dur, 0, 1); accel = pow(q, 2.0..2.4);`. Motion should accelerate through the exit.
+   - For an accelerating departure, start with `q = clamp((sec - t_go) / dur, 0, 1); accel = pow(q, 2.2);`, then tune the exponent.
    - Bring opacity smoothly to zero **during the faster second half of the motion**, for example with `1 - smoothstep(0.35, 0.96, q)`. Components should disappear while flying away or being pulled inward.
 4. **Lingering tail**. Add a brief glint or faint expanding ripple as the effect collapses into a singularity, or leave a few slow-drifting embers after a breakup. This gives the exit a softer finish.
 
 ---
+
+Compose can use `time.s` for choreography shared across draws. In a block emitter’s `frame`, use `particle.progress` for each particle’s fade, especially when particles spawn at different times. Check the last visible frame before the tick lifetime ends.
 
 ## 3. Five advanced smooth exit formulas
 

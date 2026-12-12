@@ -13,6 +13,8 @@ export interface SkillFile {
   preview?: string
 }
 
+export const skillVersion = "5.2"
+export const skillArchive = () => new URL("../assets/Design-Particle-VFX-v5.2.zip", import.meta.url)
 const root = "Design-Particle-VFX/"
 const resultLimit = 2000
 const exampleCategories = [
@@ -114,7 +116,7 @@ export function parseSkill(data: Uint8Array, guides: Record<string, string> = {}
 let skill: Promise<SkillFile[]> | undefined
 
 export function loadSkill(): Promise<SkillFile[]> {
-  skill ??= fetch(new URL("../assets/Design-Particle-VFX-v5.1.zip", import.meta.url))
+  skill ??= fetch(skillArchive())
     .then(async (response) => {
       if (!response.ok) throw new Error(t("skills.load.failed", { status: response.status }))
       const [buffer, guides] = await Promise.all([
@@ -143,6 +145,7 @@ const synonyms = [
   ["退场", "离场", "exit"],
   ["泛光", "bloom", "emission"],
   ["时间", "时钟", "time", "clock"],
+  ["自适应", "adaptive"],
   ["采样", "sample", "samples", "sampling"],
   ["颜色", "色彩", "color", "colour", "rgb"],
   ["插值", "混合", "mix", "lerp", "interpolation"],
@@ -273,6 +276,12 @@ function singlePointHelp(phrase: string): string | undefined {
 export function lookupToolHint(files: SkillFile[], query: string, start?: number) {
   if (start || /\.(md|mcfunction)$/i.test(query.trim())) return lookupSkill(files, query, start)
   const topics = normalize(query.slice(0, 256))
+  if (!/示例|例子|发射器|\b(?:examples?|emitters?)\b/.test(topics)) {
+    const adaptive = /\b(?:max_gap|adaptive sampling)\b|自适应采样/.test(topics)
+    const budget = /上限|预算|限制|\b(?:limits?|cap|budget)\b/.test(topics)
+    if (budget && (adaptive || /\b(?:compose|grid)\b|网格|采样/.test(topics))) return t("skills.hint.budget")
+    if (adaptive) return t("skills.hint.adaptive")
+  }
   const notes: string[] = []
   const advanced = /\b(emitters?|trails?|grids?|transforms?|where|offsets?|cameras?|textures?|filters?|groups?|templates?)\b|发射器|相机|贴图|网格|变换|拖尾/.test(topics)
   if (!advanced && /\b(draw (circle|curve)|compose|render (points|ribbon)|look|pdraw)\b/.test(topics)

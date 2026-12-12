@@ -1,6 +1,6 @@
-# Particle VFX Example Library (58 tested, runnable `.mcfunction` files)
+# Particle VFX Example Library (59 runnable `.mcfunction` files)
 
-This library contains **50 minimal examples** covering authentic vanilla `glow none` effects, geometry, sampling and carving, formation, motion, exits, materials, and emitters. It also contains **8 complete multistage showcases**, including **Astral Enchanting Sanctuary, with a luminous tome that turns pages and a greatsword of judgment**, and **Reality Marble: Temple of Falling Stars and Ten Thousand Swords**. All timestamps are in seconds. The command field `life` uses ticks (`20 ticks = 1s`). All built-ins use the current dot namespaces (`sample.*`, `time.*`, `particle.*`).
+This library contains **51 focused examples** covering authentic vanilla `glow none` effects, geometry, sampling and carving, formation, motion, exits, materials, and emitters. It also contains **8 complete multistage showcases**, including **Astral Enchanting Sanctuary, with a luminous tome that turns pages and a greatsword of judgment**, and **Reality Marble: Temple of Falling Stars and Ten Thousand Swords**. All timestamps are in seconds. The command field `life` uses ticks (`20 ticks = 1s`). All built-ins use the current dot namespaces (`sample.*`, `time.*`, `particle.*`).
 
 > **Usage**. Open the minimal example that matches the requested style and the technique you need. Reuse its scope structure and formulas as needed.
 
@@ -10,7 +10,7 @@ This library contains **50 minimal examples** covering authentic vanilla `glow n
 | --- | --- |
 | **Micro-voxel altars (enchanting tables, turning tomes, stone columns, greatswords, and reality marbles)**, spatial gateways, armillary spheres, and supernova bursts | [showcases/](showcases/) |
 | **Authentic vanilla smoke and sparks (`texture + glow none`)**, ribbons vs. points, white cores with soft halos, bloom levels, depth fade, and refraction | [materials/](materials/) |
-| **Hollow 3D sculpture with `grid + where`**, seams in closed rings, spacing and size, glyph point budgets, and `repeat` vs. `along path` | [sampling/](sampling/) |
+| **Adaptive curves, hollow 3D sculpture with `grid + where`**, seams in closed rings, spacing and size, glyph point budgets, and `repeat` vs. `along path` | [sampling/](sampling/) |
 | Sequential strokes, luminous tips, staggered groups, closure handoffs, radial assembly, and **hinged unfolding** | [formation/](formation/) |
 | **Energy pulses and overshoot-and-rebound locking**, anchored waves, braking expansion, counter-rotating rings, and orbiting trails | [motion/](motion/) |
 | **Inward collapse, staggered tangential fling, cascading unravel, reverse strokes, and spiraling updraft**, plus fading before expiry | [exit/](exit/) |
@@ -47,7 +47,8 @@ This library contains **50 minimal examples** covering authentic vanilla `glow n
 
 | File | Main technique | Suggested frames (seconds) |
 | --- | --- | --- |
-| [sampling/grid-where-carving.mcfunction](sampling/grid-where-carving.mcfunction) | **Carve a hollow 3D armillary cage with `draw grid` and `where (sample.pos...)`**. A spherical shell with round openings on six faces uses `glow normal` for occlusion. Two inner rings counter-rotate. 557 particles. | 0.35 / 1.80 / 3.55 |
+| [sampling/adaptive-aurora.mcfunction](sampling/adaptive-aurora.mcfunction) | **[Aurora ribbons](sampling/previews/adaptive-aurora.jpg)** use `bezier` and `max_gap` to share a sampling layout across three ribbons. `hsv` colors the strands and `scale` shapes the moving crests. | 0.90 / 2.40 / 3.90 / 5.28 |
+| [sampling/grid-where-carving.mcfunction](sampling/grid-where-carving.mcfunction) | **Carve a hollow 3D armillary cage with `draw grid` and `where (sample.pos...)`**. A spherical shell with round openings on six faces uses `glow normal` for normal blending. Two inner rings counter-rotate. 557 particles. | 0.35 / 1.80 / 3.55 |
 | [sampling/closed-ring-seam.mcfunction](sampling/closed-ring-seam.mcfunction) | See how matching the appearance at both endpoints affects the seam of a closed ring. | 1.00 |
 | [sampling/glyph-sample-budget.mcfunction](sampling/glyph-sample-budget.mcfunction) | Compare the readability of the same glyph at 21 and 96 points. | 1.00 |
 | [sampling/glyph-sample-order.mcfunction](sampling/glyph-sample-order.mcfunction) | Reveal a glyph in batches following point order. | 0.55 / 1.25 / 2.15 |

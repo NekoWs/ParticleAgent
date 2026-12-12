@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { catalog, language, projectTitle, setLanguage, t, translateLabel, type MessageKey } from '../src/i18n.ts'
 import { exampleNotes } from '../src/locales/examples.ts'
-import { parseSkill, lookupToolHint } from '../src/skill.ts'
+import { parseSkill, lookupToolHint, skillArchive } from '../src/skill.ts'
 import { initialMessages, modelTools } from '../src/agent.ts'
 import { defaultModel } from '../src/types.ts'
 import { readPage } from '../src/patch.ts'
 import { checkTimeline } from '../src/validation.ts'
 
-const archive = readFileSync(new URL('../assets/Design-Particle-VFX-v5.1.zip', import.meta.url))
+const archive = readFileSync(skillArchive())
 const han = /\p{Script=Han}/u
 const slots = (text: string) => Array.from(text.matchAll(/\{(\w+)\}/g), m => m[1]).sort()
 
@@ -32,6 +32,12 @@ test('all skill readings and all translated annotations are available without ch
   const readings = Object.fromEntries(docs.map(f => [
     f.path, readFileSync(new URL('../src/locales/skill-docs/' + f.path, import.meta.url),'utf8'),
   ]))
+  const index = 'examples/README.md'
+  const examples = new Set(zh.filter(f => f.path.endsWith('.mcfunction')).map(f => f.path))
+  for (const text of [zh.find(f => f.path === index)!.content, readings[index]]) {
+    const linked = new Set(Array.from(text.matchAll(/\]\(([^)]+\.mcfunction)\)/g), m => 'examples/' + m[1]))
+    assert.deepEqual(linked, examples)
+  }
   const cached = parseSkill(archive, readings)
   const originals = zh.map(f => f.content)
   const commands = (text:string) => text.split(/\r?\n/).filter(line => !line.trimStart().startsWith('#'))
@@ -50,12 +56,18 @@ test('all skill readings and all translated annotations are available without ch
       } else {
         const headings = (source:string) => Array.from(source.replace(/```[\s\S]*?```/g, "").matchAll(/^(#+)\s/gm),m => m[1])
         assert.deepEqual(headings(file.content),headings(original),file.path)
+        const blocks = (source:string) => Array.from(source.matchAll(/^```mcfunction\r?\n([\s\S]*?)^```/gm), m => commands(m[1]))
+        assert.deepEqual(blocks(file.content),blocks(original),file.path)
       }
     }
     assert.deepEqual(paths, new Set(Object.keys(exampleNotes)))
-    assert.equal(paths.size,58)
+    assert.equal(paths.size,59)
     assert.doesNotMatch(lookupToolHint(cached,'ease_in_out'), han)
     assert.doesNotMatch(lookupToolHint(cached,'SKILL.md'), han)
+    assert.match(lookupToolHint(cached,'max_gap syntax'), /tick zero/)
+    assert.match(lookupToolHint(cached,'grid sample limit'), /1,048,576 candidates/)
+    assert.match(lookupToolHint(cached,'adaptive sampling example'), /Aurora ribbons[\s\S]*life 120;/)
+    assert.match(lookupToolHint(cached,'color shape'), /soft_dot/)
   } finally { setLanguage('zh-CN',false) }
   assert.deepEqual(cached.map(f => f.content),originals)
 })

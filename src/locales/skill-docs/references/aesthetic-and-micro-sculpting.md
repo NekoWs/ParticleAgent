@@ -19,19 +19,19 @@ If you have 70 particles to draw a sword:
 - **Uniform grid**. Put the particles in a glowing cyan rectangle measuring `5 × 14`. From far away it looks like a neon tube. Up close it looks like a glowing door panel.
 - **Recognizable silhouette**. Concentrate the particles at **four points where the width changes sharply**:
   1. **Tip taper**. Across the first five rows, taper the width linearly from `100%` to `15%` to make the tip look sharp.
-  2. **Crossguard flare**. A blade `0.26` blocks wide suddenly widens to `0.76` blocks at the guard, almost three times its width. Curve the wing tips toward the hilt by `0.14 * pow(|u|, 1.6)`.
+  2. **Crossguard flare**. A blade `0.26` blocks wide suddenly widens to `0.76` blocks at the guard, almost three times its width. Curve the wing tips toward the hilt by `0.14 * pow(abs(u), 1.6)`.
   3. **Grip bottleneck**. Immediately past the guard, narrow the silhouette into a thin cylinder with a radius of only `0.055` blocks to give the shape visual separation.
   4. **Pommel counterweight**. Widen the final four particles into a ball with a radius of `0.11` blocks.
 
 **Result**. The progression from pointed tip to straight blade, flared guard with curved ends, narrow grip, and round pommel remains unmistakable even in an entirely black silhouette.
 
-### 2. 7–2–1 Material Contrast: Albedo Segmentation & True Occlusion
+### 2. 7–2–1 Material Contrast: Albedo Segmentation
 
 Effects often look washed out when **every particle uses `glow additive`**. Additive blending sums RGB in overlapping areas and quickly approaches pure white `(1, 1, 1)`, erasing edges, recesses, and inlays.
 
-Use the **7–2–1 light-to-dark ratio** to give a solid object weight:
+Start with a **7–2–1 material ratio** for a solid object, then adjust it to the composition.
 
-- **70% dark solid base (`style square; glow normal;`)**. The particles visibly occlude the background. Vary the shade of each square with `mix(c_dark1, c_dark2, rand(seed + 29 * sample.index))` to suggest gritty obsidian, hard meteoric iron, or the grain of tanned leather on an old book cover.
+- **70% dark solid base (`style square; glow normal;`)**. Use an opaque texture and keep alpha near 1 for strong background coverage. Vary the shade of each square with `mix(c_dark1, c_dark2, rand(seed + 29 * sample.index))` to suggest gritty obsidian, hard meteoric iron, or the grain of tanned leather on an old book cover.
 - **20% secondary structural material (trim, fuller, or fabric)**. Examples include the crimson velvet hanging from an enchanting table, the darker fuller at the center of a blade, and gilded edging around a book cover.
 - **10% focal highlights (gems, blade edges, or awakened runes)**. Reserve bright cyan-white or gold for the four corner diamonds, the gem in a crossguard, the two sharp edges of a blade, or flowing runes. Add a few separate `glow additive` particles where needed. **The dark, opaque base makes small highlights stand out without increasing their size.**
 
@@ -77,13 +77,13 @@ After sculpting a subject, surrounding it with several layers of unrelated petal
 
 ## 2. Four worked examples and reusable microvoxel techniques
 
-These four objects are taken from complete effects that ran in `ParticleViewer` without errors. See `examples/showcases/astral-enchant-sanctuary.mcfunction` and `examples/showcases/reality-marble-sanctuary.mcfunction`.
+These four techniques come from complete showcases. The code fragments illustrate parts of the compositions and use values defined by their surrounding blocks. See `examples/showcases/astral-enchant-sanctuary.mcfunction` and `examples/showcases/reality-marble-sanctuary.mcfunction`.
 
 ### Example 1: A 68-particle ancient sword angled into the ground (3×18 blade and 14 particles for the guard and hilt)
 
 Use just **68 particles with `style square; glow normal;`** (54 for the blade and 14 for the guard and hilt) to populate a sword graveyard with dozens of solid ancient swords in different poses, each with a raised blade ridge and a bronze guard.
 
-```mcfunction
+```text
 # Blade (3 columns × 18 rows = 54 particles): dark iron spine in the middle, cool bright edges on both sides, and a tapered tip
 let b_idx = sample.index; \
 let b_ix = mod(b_idx, 3) - 1; \
@@ -121,17 +121,17 @@ draw curve vec3(gx + h_len * sin(tilt) * ux + gd_u * tx, gy + h_len * cos(tilt) 
 A column reads as architecture when its profile and lighting vary from top to bottom and from face to face. With three features and only `4×18 = 72` particles per face, you can build a temple colonnade:
 
 1. **Flared, load-bearing capital and base**. With `cap_w = 1 + 0.28 * (step(0.88, v_h) + (1 - step(0.11, v_h)))`, the top and bottom two rows widen by 28% and pick up antique bronze-gold trim.
-2. **Energy channel along the center**. Assign the middle two of the four pixel columns (`abs(f_ix - 1.5) < 0.5`) to `channel` midshaft. Send a Gaussian pulse `exp(-26 * pow(vh - fract(0.75 * sec), 2))` up the column from the ground toward the pointed vault.
+2. **Energy channel along the center**. Assign the middle two of the four pixel columns (`abs(f_ix - 1.5) < 1`) to `channel` midshaft. Send a Gaussian pulse `exp(-26 * pow(v_h - fract(0.75 * sec), 2))` up the column from the ground toward the pointed vault.
 3. **Directional lighting on the inward face**. `inward = step(pface.index, 0.5)` applies the impact flash only to the first face, which faces the temple center. The remaining three faces stay dark and mottled like basalt, giving the column visible depth without extra lighting.
 
 ### Example 3: A recognizable Minecraft enchanting table with 144 particles on top and 72 on a side
 
-An imported texture is unnecessary. A `12×12` grid on top and **four semantic masks based on Manhattan distance `manh = |ux| + |uz|`** establish the blocks and materials:
+An imported texture is unnecessary. A `12×12` grid on top and **four semantic masks based on Manhattan distance `manh = abs(ux) + abs(uz)`** establish the blocks and materials:
 
 1. **Mottled obsidian base**. Cover the plinth with dark purple-black noise from `mix(rgb(0.06, 0.04, 0.11), rgb(0.16, 0.10, 0.25), rand(sd))`.
-2. **Crimson diamond-shaped cloth**. `is_cloth = 1 - smoothstep(0.42, 0.45, manh)` cuts a 45° crimson diamond into the middle of the tabletop. On the four vertical sides, `step(1.0 - vy, 0.52 * max(0, 1 - |ux| / 0.30))` creates downward-pointing triangular folds.
+2. **Crimson diamond-shaped cloth**. `is_cloth = 1 - smoothstep(0.42, 0.45, manh)` cuts a 45° crimson diamond into the middle of the tabletop. On the four vertical sides, `step(1.0 - vy, 0.52 * max(0, 1 - abs(ux) / 0.30))` creates downward-pointing triangular folds.
 3. **One-pixel gilded trim**. Use `is_gold_trim` to follow the edge of the cloth over `manh ∈ [0.39, 0.50]`.
-4. **Pulsing diamonds on the four corners**. Restrict `is_dia` to the corners (`|ux| >= 0.28 && |uz| >= 0.28 && manh >= 0.66`) and add a soft pulsing cyan-white highlight.
+4. **Pulsing diamonds on the four corners**. Restrict `is_dia` to the corners (`abs(ux) >= 0.28 && abs(uz) >= 0.28 && manh >= 0.66`) and add a soft pulsing cyan-white highlight.
 
 ### Example 4: A 270-particle grimoire that floats, opens, turns an arched page, and lights its runes
 

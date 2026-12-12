@@ -1,7 +1,7 @@
 import { projectTitle, t, translateLabel } from './i18n.ts'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Clock3, CodeXml, Copy, FileText, MessageSquare, Plus, RotateCcw, Search, Upload } from 'lucide-react'
-import { loadSkill, type SkillFile } from './skill.ts'
+import { loadSkill, skillVersion, type SkillFile } from './skill.ts'
 import { change, copy, currentProject, flash, open, replaceSource, switchProject, useWorkspace, type Modal } from './workspace.ts'
 import { cacheSummary, message, modelLabel, type RecordUsage } from './types.ts'
 import { Icon, ModalActive, ModalFrame, number, timestamp } from './ui.tsx'
@@ -31,7 +31,7 @@ function Skills() {
     if (group) group.push(file)
     else categories.set(file.category, [file])
   }
-  return <ModalFrame title={<>{t('dialogs.skills')} <small>Design-Particle-VFX v5.1</small></>} wide>
+  return <ModalFrame title={<>{t('dialogs.skills')} <small>Design-Particle-VFX v{skillVersion}</small></>} wide>
     <div className="library">
       <aside>
         <div className="field search"><Search/><input type="search" placeholder={t('dialogs.search')} aria-label={t('dialogs.search')} value={search} onChange={e => { setSearch(e.target.value); setSelected(undefined) }}/></div>

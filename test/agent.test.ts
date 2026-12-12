@@ -6,13 +6,13 @@ import { initialMessages, modelTools, partialCode, runAgent, system } from '../s
 import { designBrief, syntaxBrief } from '../src/design.ts'
 import { unwrapDocument, explainIssue } from '../src/diagnostics.ts'
 import { patch, readPage } from '../src/patch.ts'
-import { parseSkill } from '../src/skill.ts'
+import { parseSkill, skillArchive } from '../src/skill.ts'
 import { cacheSummary, defaultModel, restoreSettings, type Entry } from '../src/types.ts'
 
 const model = { ...defaultModel('example'), vision:false }
 const user: Entry = { id: '1', role: 'user', text: '写一个蓝色圆环。' }
 const connection = { baseUrl: 'https://example.invalid', apiKey: '' }
-const skill = readFileSync(new URL('../assets/Design-Particle-VFX-v5.1.zip', import.meta.url))
+const skill = readFileSync(skillArchive())
 const files = parseSkill(skill)
 const tools = modelTools(false)
 

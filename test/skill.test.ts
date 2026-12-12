@@ -3,15 +3,15 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import { strFromU8, unzipSync } from "fflate"
 import { formulaHelp } from "../src/formula-help.ts"
-import { loadSkill, lookupSkill, lookupToolHint, parseSkill } from "../src/skill.ts"
+import { loadSkill, lookupSkill, lookupToolHint, parseSkill, skillArchive, skillVersion } from "../src/skill.ts"
 
-const asset = readFileSync(new URL("../assets/Design-Particle-VFX-v5.1.zip", import.meta.url))
+const asset = readFileSync(skillArchive())
 const files = parseSkill(asset)
 
 test("loads the examples and guides with their original text and matching previews", () => {
-  assert.equal(files.length, 66)
-  assert.equal(files.filter((file) => file.path.endsWith(".mcfunction")).length, 58)
-  assert.equal(files.filter((file) => file.preview).length, 5)
+  assert.equal(files.length, 67)
+  assert.equal(files.filter((file) => file.path.endsWith(".mcfunction")).length, 59)
+  assert.equal(files.filter((file) => file.preview).length, 6)
   assert.ok(files.every((file) => !file.path.startsWith("Design-Particle-VFX/")))
   assert.ok(files.every((file) => /\p{Script=Han}/u.test(file.title) && /\p{Script=Han}/u.test(file.category)))
 
@@ -34,6 +34,28 @@ test("finds usable Chinese and English example commands", () => {
   assert.match(lookupSkill(files, "发射器"), /pdraw particle emitter lib_seed_orbit/)
   assert.match(lookupSkill(files, "cascade unravel"), /pdraw particle compose exit_cascade_unravel/)
   assert.match(lookupSkill(files, "draw grid"), /draw grid from /)
+})
+
+test("keeps the published guide, sampling hints and executable example in sync", () => {
+  const guide = lookupSkill(files, "SKILL.md")
+  assert.ok(guide.includes("Design-Particle-VFX v" + skillVersion))
+  assert.match(guide, /1\.0\.36-ALPHA/)
+  for (const query of ["max_gap syntax", "曲线自适应采样"]) {
+    const hint = lookupToolHint(files, query)
+    assert.match(hint, /第 0 刻/)
+    assert.match(hint, /sample\.u/)
+    assert.match(hint, /adaptive-aurora\.mcfunction/)
+  }
+  assert.match(lookupToolHint(files, "网格点数上限"), /where 前最多 1,048,576/)
+  assert.match(lookupToolHint(files, "max_gap ribbon budget"), /65,536/)
+  for (const query of ["max_gap example", "自适应采样示例", "hsv example", "bezier example"]) {
+    const result = lookupToolHint(files, query)
+    assert.match(result, /^examples\/sampling\/adaptive-aurora\.mcfunction/)
+    assert.match(result, /draw curve bezier\(.+\) render ribbon max_gap/)
+    assert.match(result, /color = hsv\(/)
+    assert.match(result, /scale = .*\n[\s\S]*life 120;/)
+    assert.ok(result.length <= 2000)
+  }
 })
 
 test("provides the matching syntax excerpt when asked for syntax", () => {
@@ -133,7 +155,7 @@ test("lists known directories and handles missing paths, queries, and invalid st
 test("fetches lazily, shares an in-flight load, and allows retry after an HTTP failure", async (t) => {
   let requests = 0
   t.mock.method(globalThis, "fetch", async (url: URL) => {
-    assert.match(url.pathname, /\/assets\/Design-Particle-VFX-v5\.1\.zip$/)
+    assert.ok(url.pathname.endsWith(`/assets/Design-Particle-VFX-v${skillVersion}.zip`))
     requests++
     if (requests === 1) return new Response(null, { status: 503 })
     return new Response(new Uint8Array(asset))

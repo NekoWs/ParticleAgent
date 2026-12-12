@@ -1,51 +1,51 @@
 ---
 name: design-particle-vfx
-description: Design, write, tune, and validate procedural Minecraft ParticleDrawing VFX (.mcfunction, data packs, and v2 commands for 1.21-1.21.11 and 26.2-26.4). Covers both authentic vanilla effects (vanilla textures with glow none for unlit physical smoke, sparks, and subtle effects) and recognizable 3D effects (low-particle micro-voxel sculptures, grid+where cutouts, solid occlusion and contrast, and multistage sequences). Includes engineering safeguards, micro-voxel modeling principles, and the ParticleViewer validation workflow.
+description: Design, write, tune, and validate Minecraft ParticleDrawing effects in v2 commands, .mcfunction files, and data packs. Choose vanilla particles, physics-based emitters, ribbons, hollow sculptures, or multistage 3D sequences and verify them with ParticleViewer.
 ---
 
-# Particle VFX Design (ParticleDrawing VFX · v5.1 Toolkit and Micro-Voxel Modeling)
+# Particle VFX Design (Design-Particle-VFX v5.2)
 
-Use this skill for reliable command construction and reusable techniques across visual styles. Put spatial anchors directly in root-scope `let` constants and write runnable, lively `/pdraw` commands without first filling out a planning table.
+ParticleAgent revision for ParticleDrawing `1.0.36-ALPHA` and the bundled ParticleViewer. Check the target game version first. For `1.0.34-ALPHA`, use explicit `at ~ ~ ~`, fixed `samples`, `rgb`, and basic arithmetic. Avoid relying on newer `max_gap`, `hsv`, and `bezier` support.
 
-## 1. Follow the user's brief before choosing a default style
+## 1. Choose techniques for the brief
 
-Identify what the user is asking for before writing commands. Follow any explicit style requirements.
+Identify the subject, viewpoint, timing, and details that need to survive. Respect the requested style, dimensions, and budget. Combine these starting points as needed.
 
-| User's brief | Style direction | Techniques |
+| Brief | Design priorities | Techniques |
 | --- | --- | --- |
-| **Explicitly vanilla, understated, without glow or style, or an ambient detail** | **Keep the restrained vanilla look throughout.** Avoid spinning magic circles, glaring bloom, and 3D pedestals. | `texture particle:minecraft:<texture_name>` + **`glow none`** (uses world block light without emitting its own) + block `emitter` with gravity, damping, and thermal drift |
+| **Vanilla, ambient, understated, or bloom-free** | Match the scene with texture, drift, and dissipation | `texture particle:minecraft:<texture_name>`, `glow none`, gravity and damping in a block `emitter`. Check lighting in the game. |
 | **Explicitly a 2D ground sigil, a minimalist 0.3s slash, or a simple geometric shape** | **Honor the requested dimensions and duration.** Refine line weight, stroke-tip easing, and the fade during motion. | A single compact `compose` or `draw` with 1-2 clearly differentiated layers and no extra decoration |
-| **Open brief like “something cool,” a spectacular ultimate, an altar, a summoned sword, or a reality marble** | **Default to a fully 3D effect.** Avoid flat 2D cutouts and rigid constant-speed rotation. | Solid or hollow X/Y/Z geometry + **`glow normal` for real shadow-side occlusion** to frame **`glow additive` energy highlights** + three layers of temporal rhythm + an accelerating exit |
+| **Open brief or large scene** | Find the silhouette and primary motion in the subject, then choose a flat, spatial, or mixed composition. | Layer the motion with negative space and staggered timing. Try `glow normal` for shadows and `glow additive` for energy peaks, or convey material and inertia with just a few particles. |
 
-## 2. Ten engineering requirements for every style
+## 2. Construction and verification checklist
 
-Whether you are making a 20-particle vanilla campfire wisp or an 8,000-particle reality marble, avoid these syntax errors and visual defects.
+The first seven entries cover syntax shared by the game and the bundled preview. The last three cover composition, timing, and delivery.
 
-| # | Correct construction | Causes errors or visible defects |
+| # | Recommended construction | Checks |
 | --- | --- | --- |
-| 1 | `draw <primitive> [offset ...] [where (...)] render <points\|ribbon> [samples <N>] [seam duplicate] [{ look { ... } }]` | Placing `offset` or `where` after `render`, or adding a `let` directly in the trailing `draw` block, which accepts only one `look { ... }`. |
-| 2 | In a `compose` `look`, **`size 0.12;` must be a positive numeric literal.** For dynamic sizing, use `frame { scale = ...; }` in a block `emitter`. | Writing `size (0.12 * p);` inside the `compose` `look` triggers a “valid number required” syntax error. |
+| 1 | `draw <primitive> [offset ...] [where (...)] render <points\|ribbon> [samples <N>\|max_gap <gap>] [seam duplicate] [{ look { ... } }]` | `where` only works on points. The preview accepts only `look` in the trailing `draw` block. Put local `let` declarations inside `look` or define geometry variables before `draw`. |
+| 2 | `look { size 0.12; scale = 0.2 + sin(PI * sample.u); }` | `size` takes a positive numeric literal. Animate dot size or ribbon width directly with `scale = ...` in `compose`. |
 | 3 | Use **`repeat 1 as <name> { transform ...; draw ... }`** to create an independent local transform scope in `compose`. | Using a bare `{ transform ...; draw ... }` block in `compose`. |
-| 4 | `render ribbon` in `compose` natively supports `glow normal` and `glow none`, switching automatically to depth-sorted ribbons with limited miter joins. The default remains `glow additive` if omitted. `seam duplicate` is only for `draw circle`. `draw grid` derives point count from `step`, takes no `samples`, and supports no `ribbon`. | Explicit low-level `emitter ... strand ... burst instanced` still requires `glow additive`. Do not use `seam duplicate` on `draw curve` or `grid`. |
-| 5 | **`glow` and `light` are independent.** Specify `glow additive \| normal \| none`. Add `light <1..15>` explicitly to illuminate terrain. | Writing `glow;` or `glow true`, or assuming `glow additive` will light nearby ground blocks. |
-| 6 | **Set appearance explicitly for `render points`.** Use `style soft_dot` for soft light (`texture particledrawing:builtin/soft_dot_hd` or `builtin/keyframe_glow` for large close-up halos), `style square` for voxels, or `texture particle:minecraft:<name>` for vanilla. A nonfinite `pos` or `alpha <= 0.001` cleanly hides or breaks ordinary ribbons. | Omitting `style` or `texture` and getting large, opaque, hard-edged white squares instead of soft dots. |
-| 7 | **Use namespaced built-ins.** Use `time.s`, `sample.u`, `sample.index`, `sample.ordinal`, `sample.count`, `particle.ageTicks`, and `particle.progress`. Read `sample.pos.x/y/z` only inside `where (...)`, where `time.*` is unavailable. | Reading deprecated bare aliases `i`, `n`, `u`, `t`, `dt`, `age`, or `progress`. A local variable such as `let u = ...` is valid as long as its name is outside the 21 reserved roots. |
+| 4 | A grid uses `render points` and derives its count from bounds and `step`. Supply `samples` elsewhere, or use `max_gap` on curves. Only circles take `seam duplicate`. | A `ribbon` needs at least two points and accepts `glow normal`, `none`, or `additive`. Adaptive sampling uses the tick-zero shape. Keep it extended and use `alpha` for reveals. |
+| 5 | When specifying `glow`, choose `additive`, `normal`, or `none`. Request terrain lighting separately with `light <1..15>`. | Additive blending does not illuminate terrain automatically. Normal blending does not guarantee full occlusion. |
+| 6 | Use `style soft_dot` for softness, `style square` for voxels, or `texture particle:minecraft:<name>` for vanilla particles. Use finite `alpha` for visibility. | Guard division, square roots, and inverse trig inputs. Fix NaN and Inf reported by ParticleAgent even if the renderer skips those points. |
+| 7 | Use `time.s`, `sample.u`, `sample.index`, `sample.ordinal`, and `sample.count` in `compose`. Block emitters also expose `particle.ageTicks` and `particle.progress`. | `sample.pos` is available only inside a static `where`, which cannot read `time.*`. Define short names such as `u` and `t` before using them. |
 | 8 | **Share anchors with root-scope `let` constants.** Connected parts such as tabletop and tome, column and arch, or blade and guard should use the same root heights and radii. | Hardcoding per-layer offsets leads to disconnected floating parts or inner and outer layers intersecting. |
-| 9 | **Fade to zero early and accelerate the exit.** In a finite effect, reach zero `alpha` at least `0.25s` before `life / 20` ends. Use `pow(q, 1.8..2.4)` for accelerating dispersal, drifting away, or collapse. | Leaving particles bright until `life` cuts them off, or using `smoothstep` on exit displacement so they brake in midair and then simply fade. |
-| 10 | **Verify with the actual parser.** Use official `ParticleViewer` (CLI `validate` or `render`, or Web `Perspective · CPU Preview`) or in-game `dryrun`. | Creating a stand-in HTML, Canvas, or Three.js preview if `ParticleViewer` is unavailable. Report when official validation has yet to run. |
+| 9 | Time a finite exit to complete the intended fade before recycling. Match position, speed, and brightness across a loop boundary. | Check short bursts and endings frame by frame. Keep deliberate cuts or holds. |
+| 10 | After editing in ParticleAgent, read the embedded ParticleViewer validation result and fix errors before delivery. Vision models can inspect poses and timing with `snapshot`. | Offline, use ParticleViewer `validate` and `render`. In-game `dryrun` is a preflight check. Verify scene lighting in the game and state what was tested. |
 
 ## 3. Make an object recognizable with only a few dozen particles
 
 Particle objects can turn into a glowing blur or an unreadable mosaic even at high density. Viewers recognize a shape from silhouette changes, light and dark material regions, subtle thickness, and joint movement. These six techniques can make a sword, stone column, enchanting table, or glowing 3D book with turning pages recognizable with a few dozen to a couple of hundred particles.
 
 1. **Concentrate particles where the silhouette changes (Silhouette Inflections).**
-   - Even 500 particles make a uniform glowing rod look like a fluorescent tube. **Taper the last 20% of the sword point (`taper`), flare the guard 3× as wide with slightly upturned ends (`pow(|u|, 1.6)`), abruptly narrow the grip, and add a round counterweight to the pommel.** A sword of **68 particles** then reads as an ancient blade from ten meters away.
+   - Even 500 particles make a uniform glowing rod look like a fluorescent tube. **Taper the last 20% of the sword point (`taper`), flare the guard 3× as wide with slightly upturned ends (`pow(abs(u), 1.6)`), abruptly narrow the grip, and add a round counterweight to the pommel.** A sword of **68 particles** then reads as an ancient blade from ten meters away.
    - For a column, flare the base and capital by `28%` over the outer 11% at each end. The shape reads as a weight-bearing stone column instead of a plastic pipe.
 2. **Use a 7-2-1 distribution of materials and brightness (Material Albedo Segmentation).**
-   - Uniform brightness obscures the form. Use a **70% dark solid base** (`glow normal` for real occlusion, with per-particle `rand(seed)` for mottled stone, dark iron, or leather), **20% structural trim or secondary material** (gold inlay, crimson velvet, or blade fullers), and **10% bright focal points** (pulsing corner diamonds, a guard gem, cool white edges, or luminous ink).
-   - The dark, non-additive `glow normal` base gives that 10% of highlights the appearance of gems set into a physical object, with the highlights remaining distinct.
+   - Try a **70% dark base** (`glow normal` with `rand(seed)` variation), **20% trim**, and **10% highlights**. Adjust the proportions for the subject and background while keeping the silhouette legible.
+   - `glow normal` uses normal blending. Translucent surfaces still reveal the background. Check overlap from an oblique view, then adjust spacing, opacity, and color.
 3. **Add ±0.05 blocks of relief to a thin surface (Micro-Depth Relief).**
-   - Skip the interior fill. For a blade, use two `7×30` point grids, offset them by `±0.055` blocks along the normal, and keep the central ridge thicker than the cutting edges (`1 - 0.65 * |ix| / 3`). From an oblique angle, this produces the diamond-section ridge of a forged blade.
+   - Skip the interior fill. For a blade, use two `7×30` point grids, offset them by `±0.055` blocks along the normal, and keep the central ridge thicker than the cutting edges (`1 - 0.65 * abs(ix) / 3`). From an oblique angle, this produces the diamond-section ridge of a forged blade.
 4. **Give rigid parts a hinge and flexible parts a bend (Hinge & Flex Micro-Kinematics).**
    - Joints and flex give motion more character than translating or scaling the whole object. For a 3D tome of **270 particles** across three layers (`63×2` for covers, `48×2` for static pages, and `48` for the turning page), hinge the covers and book block around the same spine axis (`±b_open`). Simulate air resistance on the turning page with `0.11 * sin(PI * uw) * sin(PI * flip_p)`. The page arches most when it is upright halfway through the turn and flattens as it settles on the other side.
 5. **Simulate bounced light with color spill (Fake Bounce Light / Color Spill).**
@@ -61,14 +61,14 @@ For formulas line by line (the 68-particle ancient sword, Gothic columns, the en
 
 ### 4.1 Choose a command
 
-- **3D micro-voxel objects, hollow `grid + where` sculptures, coordinated hinges, and smooth exits** → `pdraw particle compose` (engine cap `1,048,576` points, typical skills `300-4,000`, large reality marbles `5,000-15,000`).
+- **Multipart forms, cutouts, and parametric curves** → `pdraw particle compose`. The cap of `1,048,576` candidates includes all copies before `where`. Material, screen coverage, and formula costs also matter. Start with the samples the silhouette needs.
 - **Physical vanilla smoke and sparks, independent random launch velocities, gravity and drag integration, and continuous fountains** → block `pdraw particle emitter` (`init` seeds randomness, `state/tick` advances physics, and `frame` draws appearance).
-- **Delayed `window`, `trail`, velocity `stretch`, built-in 3D mesh `model`, or 65,000-particle `burst gpu`** → flat `pdraw particle emitter`.
-- **Combined large sequences** → use 1-4 `compose` commands for the main structure and one self-terminating `emit burst` block `emitter` for ambient dust or sparks, all in one `.mcfunction` with a shared ignition time.
+- **Delayed `window`, `trail`, velocity `stretch`, mesh `model`, or additive `burst gpu`** → flat `pdraw particle emitter`. GPU bursts accept up to `65,536` candidates.
+- **Adaptive ribbons** → [Aurora ribbons](examples/sampling/adaptive-aurora.mcfunction) uses `bezier` for the curve, `max_gap` for subdivision, and `hsv` with hue in turns. Multiple commands can synchronize the main shape and ambient effects.
 
 ### 4.2 Template A: Authentic vanilla effects (`texture` + `glow none`, no bloom spill)
 
-Use for campfires, cauldron steam, dusty sword trails, and subdued enchantment particles that fit the vanilla Minecraft world.
+`emit stream` keeps producing particles. `life 56 ticks` controls each particle. Use `pdraw particle stop vfx_vanilla_hearth_smoke` in the game to stop emission.
 
 ```mcfunction
 # Vanilla detail effect: unlit, curling campfire smoke that reacts to world lighting and disperses as it drifts with rising warm air.
@@ -151,11 +151,11 @@ pdraw particle compose vfx_demo_kinetic at ~ ~1.2 ~ { \
 
 ### 4.4 Twelve reusable formulas for recognizable effects
 
-| Effect | Reusable formula (`sec = time.s`) | Details |
+| Effect | Formula fragments (`sec = time.s`, define local variables with `let` in the relevant scope and supply the parameters) | Details |
 | --- | --- | --- |
 | **Rising, meandering vanilla thermal drift** | `tick`: `vx = vx * 0.985 + 0.0012 * sin(1.8*time.s + py*2.2);` with `texture particle:minecraft:flame` or `campfire_cosy_smoke` + `glow none` | More natural than rising in a straight line. Expand slightly and fade with `prog`. |
-| **Mottled solid 3D pixel surfaces** | `idx = sample.index; ix = mod(idx, W); iy = floor(idx / W);` with base color `mix(c_dark1, c_dark2, rand(sd))` and `style square; glow normal;` | Maintains real occlusion without washing out. Use `rand` for per-particle assembly and breakup. |
-| **Hollow `grid + where` sculpture** | `repeat 1 as g { transform rotate_y(w*sec); draw grid from -1.4 -1.4 -1.4 to 1.4 1.4 1.4 step 0.2 where (abs(length(sample.pos)-1.25)<=0.12) render points }` | Rejected points incur no instance cost. Within `where`, use `sample.pos` and static constants. `time.*` is unavailable. |
+| **Mottled 3D pixel surfaces** | `idx = sample.index; ix = mod(idx, W); iy = floor(idx / W);` with base color `mix(c_dark1, c_dark2, rand(sd))` and `style square; glow normal;` | Keep each particle’s `sd` stable to prevent texture flicker. |
+| **Hollow `grid + where` sculpture** | `draw grid from -1.4 -1.4 -1.4 to 1.4 1.4 1.4 step 0.2 where (abs(length(sample.pos)-1.25)<=0.12) render points` | `sample.pos` is the initial geometric position before offsets and transforms. Animate with an outer transform or `look`. |
 | **Book spine hinge and arched turning pages** | `arch = 0.11 * sin(PI * uw) * sin(PI * flip_p); lx = r * sin(flip_ang); ly = r * cos(flip_ang) + arch;` | The page bends at the upright midpoint of the turn and flattens as it settles. |
 | **Tapered blade and double-sided diamond ridge** | `taper = clamp(iy / 5.5, 0.12, 1.0); bx = ((ix-3)/3)*0.26*taper; bz = fz_sgn*0.055*(1 - 0.65*abs(ix-3)/3)*taper;` | Two thin point grids show a raised blade ridge, dark steel fuller, and cool white cutting edges. |
 | **Simulated inward-facing color spill** | `spill = inward_mask * (0.25 * core_awake + 0.40 * slam_flash) * exp(-3.2 * r_sq); color = mix(base_c, light_c, clamp(spill, 0, 0.8));` | Lights nearby columns and tabletops from the center without a dynamic light source. |
@@ -164,14 +164,14 @@ pdraw particle compose vfx_demo_kinetic at ~ ~1.2 ~ { \
 | **Mechanical lock with overshoot and rebound** | `s = max(0, sec - t0); over = 0.16 * exp(-7.0 * s) * sin(15.0 * s) * step(t0, sec);` | Adds one sharp jolt when a stele hits the ground, a greatsword plunges in, or a latch locks. |
 | **Periodic energy pulse along a guide** | `cyc = fract(sec / 1.2); wave = exp(-34 * pow(sample.u - (-0.15 + 1.30 * cyc), 2));` | The energy pulse rolls from one end to the other. |
 | **Inward collapse with angular momentum** | `q = clamp((sec - t_go)/dur, 0, 1); suck = pow(q, 2.2); r = r0*(1 - 0.92*suck); spin = w0*sec + 4.5*pow(q, 2.5);` | Speeds up inward and rotational motion, reaches zero at high speed, and avoids braking in midair. |
-| **Three size bands to reduce visual noise** | `sz = s_min + s_span * pow(rand01(k), 2.6);` | Use 70% tiny particles, 25% medium particles, and 5% main anchors for a clear size hierarchy. |
+| **Size hierarchy** | `scale = 0.2 + 0.8 * pow(rand(17 + sample.index), 2.6);` | In a `compose` look, this creates a few larger points. In block emitter `init`, use `rand01(0)` with a nonnegative integer literal for the channel. |
 
-## 5. Reference guides and 58 tested examples
+## 5. Reference guides and 59 examples
 
 - **Aesthetics and low-particle micro-voxel modeling (sword, stone columns, enchanting table, and luminous tome with turning pages, explained line by line)** → [references/aesthetic-and-micro-sculpting.md](references/aesthetic-and-micro-sculpting.md)
-- **Full current DSL syntax, 1.04 million point engine cap, independent `glow` and `light`, and data pack version table** → [references/syntax-and-dsl.md](references/syntax-and-dsl.md)
+- **Commands, formulas, sample budgets, and groups** → [references/syntax-and-dsl.md](references/syntax-and-dsl.md)
 - **Recipes for five effect families, including vanilla `texture + glow none`, bursts, 3D sculpture, and fluid streams** → [references/vfx-recipes.md](references/vfx-recipes.md)
 - **Three layers of motion rhythm and five ways to keep exit motion fluid** → [references/kinetic-and-exit-guide.md](references/kinetic-and-exit-guide.md)
 - **Pixel scale conversion, value contrast, palettes by theme, and quick troubleshooting** → [references/visual-tuning.md](references/visual-tuning.md)
-- **ParticleViewer (CLI `validate` and `render`, Web `Perspective · CPU Preview`) and acceptance testing with in-game footage** → [references/preview-and-verify.md](references/preview-and-verify.md)
-- **Index of 58 runnable `.mcfunction` examples, including the official .pdraw 3D prism, vanilla campfire smoke, Astral Enchanting Sanctuary, and Reality Marble: Temple of Falling Stars and Ten Thousand Swords** → [examples/README.md](examples/README.md)
+- **Automatic validation, filmstrips, game checks, and data pack versions** → [references/preview-and-verify.md](references/preview-and-verify.md)
+- **59 runnable `.mcfunction` examples** → [examples/README.md](examples/README.md)

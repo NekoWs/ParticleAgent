@@ -220,9 +220,14 @@ export const exampleNotes: Readonly<Record<string, readonly string[]>> = {
     "At 0.55, 1.25 and 2.15 s compare the left glyph appearing in batches with the fully lit glyph on the right.",
     "Adjust the 1.55 s reveal, text and samples. sample.u follows the order of glyph samples.",
   ],
+  "adaptive-aurora": [
+    "Aurora ribbons (adaptive sampling on a Bezier curve)",
+    "Set the max_gap layout from the extended curve at tick zero. Three ribbons share sample parameters as scale and alpha carry the crest along each arc.",
+    "Check the first shape at 0.90 s, crossings at 2.40 and 3.90 s and exit at 5.28 s. In hsv(h, s, v), hue h is in turns.",
+  ],
   "grid-where-carving": [
     "Carving a 3D grid (draw grid + where) · Hollow sphere, twin counter-rotating orbits and an accelerating ascent",
-    "The 17x17x17 grid has 4,913 candidates, within the 8,192 limit. A where filter carves six circular openings, leaving 428 shell points. Inner rings and a pulsing core bring the total to 557.",
+    "The 17x17x17 grid has 4,913 candidates, counted toward the 1,048,576 compose candidate budget. A where filter carves six circular openings, leaving 428 shell points. Inner rings and a pulsing core bring the total to 557.",
     "Check the first light at 0.35 s, intersecting rotations at 1.80 s and spinning ascent at 3.55 s.",
   ],
   "nonuniform-sampling": [
@@ -263,7 +268,7 @@ export const exampleNotes: Readonly<Record<string, readonly string[]>> = {
   ],
   "pdraw-prism-logo-3d": [
     "ParticleDrawing 3D Prism Logo · Official opening sequence (pdraw_logo_3d)",
-    "For ParticleDrawing 1.21–26.4 (cf04e36e+) and ParticleViewer (2d6574a+).",
+    "Targets ParticleDrawing 1.0.36-ALPHA and ParticleViewer with normal ribbon blending.",
     "Seamless sculpted body",
     "  - Solid ribbon spine using render ribbon and glow normal with limited miter joins. Three-track beveled L beams taper at both ends with sin(PI*u) to meet at one vertex.",
     "  - Eight welded star nodes, inset dark crystal faces and two layers of saturated neon mist in related hues.",
@@ -354,6 +359,7 @@ export const exampleTitles = {
   "example.closed-ring-seam": ["闭环接缝的端点外观","Appearance at a closed seam"],
   "example.glyph-sample-budget": ["同一字形的两档抽样预算","Two sampling budgets for one glyph"],
   "example.glyph-sample-order": ["字形按点序显现","Reveal a glyph in sample order"],
+  "example.adaptive-aurora": ["极光丝带","Aurora ribbons"],
   "example.grid-where-carving": ["3D 网格条件雕刻","Carving a 3D grid"],
   "example.nonuniform-sampling": ["用参数映射控制疏密","Spacing by parameter mapping"],
   "example.point-spacing-and-size": ["点距和点径的连续性","Point spacing and diameter"],
