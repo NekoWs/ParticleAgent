@@ -53,3 +53,8 @@
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
+
+.reasoning-wait {
+  color: var(--dim);
+  font-size: 12px;
+}

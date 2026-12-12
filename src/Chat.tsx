@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
-import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, ListCollapse, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
 import { change, configure, currentProject, flash, open, send, stop, switchProject, useWorkspace } from './workspace.ts'
 import { type Entry, message, modelLabel } from './types.ts'
 import { Icon, number } from './ui.tsx'
@@ -44,18 +44,47 @@ function Welcome({ choose }: { choose(text: string): void }) {
   </div>
 }
 
-function Reasoning({ text }: { text: string }) {
+function Reasoning({ text, live = false }: { text?: string; live?: boolean }) {
   const [expanded, setExpanded] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
   const id = useId()
+  const visible = text !== undefined
   useLayoutEffect(() => {
     if (expanded) panel.current?.scrollIntoView({ block: 'nearest' })
-  }, [expanded])
+  }, [expanded, visible])
+  useLayoutEffect(() => {
+    if (!live || !expanded) return
+    if (!text) follow.current = true
+    const box = content.current
+    if (box && follow.current) box.scrollTop = box.scrollHeight
+  }, [text, expanded, live])
+  // Keep the live disclosure mounted across tool calls, without showing an
+  // empty panel while a tool is running.
+  if (!visible) return null
   return <div className="reasoning" ref={panel}>
     <button type="button" className="reasoning-toggle" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
       <ChevronDown aria-hidden="true"/>{expanded ? '收起思维链' : '展开思维链'}
     </button>
-    <div className="reasoning-text" id={id} hidden={!expanded} tabIndex={expanded ? 0 : undefined}>{expanded && text}</div>
+    <div className="reasoning-text" ref={content} id={id} hidden={!expanded} tabIndex={expanded ? 0 : undefined}
+      onScroll={live ? e => {
+        const box = e.currentTarget
+        follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 12
+      } : undefined}>
+      {expanded && (text || <span className="reasoning-wait">等待模型返回思考内容…</span>)}
+    </div>
+  </div>
+}
+
+function ToolNotice({ text, detail, failed }: { text: string; detail: string; failed: boolean }) {
+  const [expanded, setExpanded] = useState(true)
+  const id = useId()
+  return <div className={'event tool-event ' + (failed ? 'error' : 'action')}>
+    <button type="button" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {failed ? <CircleAlert/> : <Check/>}{text}<ChevronDown className="tool-arrow"/>
+    </button>
+    <small id={id} hidden={!expanded}>{detail}</small>
   </div>
 }
 
@@ -68,6 +97,8 @@ const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string }
     {reasoning && <Reasoning text={reasoning}/>}
     <Markdown skipHtml components={{ img: () => null, a: ({children}) => <span>{children}</span> }}>{text}</Markdown>
   </div>
+  if (detail && !version && (role === 'action' || role === 'error'))
+    return <ToolNotice text={text} detail={detail} failed={role === 'error'}/>
   return <div className={'event ' + role}>
     {role === 'error' ? <CircleAlert/> : role === 'action' ? <Check/> : <CircleCheck/>}
     <span>{text}{detail && <small>{detail}</small>}</span>
@@ -114,6 +145,13 @@ export function Chat() {
   const scroll = useRef<HTMLDivElement>(null)
   const working = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const [compact, setCompact] = useState(() => {
+    try { return localStorage.getItem('pa.foldTools') === 'true' } catch { return false }
+  })
+  function toggleTools() {
+    setCompact(!compact)
+    try { localStorage.setItem('pa.foldTools', String(!compact)) } catch { /* Session only. */ }
+  }
   const pending = !!draft.trim() || !!images.length
   const model = settings.models.find(m => m.id === settings.current)
   const summary = totals(usage)
@@ -124,7 +162,7 @@ export function Chat() {
     const toggle = working.current?.querySelector('.reasoning-toggle[aria-expanded="true"]')
     const top = toggle ? elem.scrollTop + toggle.getBoundingClientRect().top - elem.getBoundingClientRect().top : elem.scrollHeight
     elem.scrollTop = top
-  }, [stream, entries])
+  }, [stream, entries, compact])
   useEffect(() => {
     const el = input.current!
     el.style.height = 'auto'
@@ -155,18 +193,19 @@ export function Chat() {
     <header className="panel-head" data-drag>
       <GripVertical className="handle"/><MessageSquare className="accent"/><h2>对话</h2>
       <span className="grow"/>
+      <Icon title={compact ? '展开工具提示' : '折叠工具提示'} aria-pressed={compact} onClick={toggleTools}><ListCollapse/></Icon>
       <Icon title="历史对话" onClick={() => open('history')}><History/></Icon>
       <Icon title="新建对话" onClick={() => switchProject()}><Plus/></Icon>
       <span className="divider"/><DockButton/>
     </header>
-    <div className="conversation" ref={scroll} onScroll={e => {
+    <div className="conversation" data-fold-tools={compact} ref={scroll} onScroll={e => {
       const el = e.currentTarget
       follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 45
     }}>
       {!entries.length && <Welcome choose={draft => { change({ draft }); input.current?.focus() }}/>}
       {entries.map(entry => <Row key={entry.id} entry={entry} label={entry.model && modelLabel(settings, entry.model)}/>)}
       {stream && <div className="working" ref={working}>
-        {stream.reasoning && <Reasoning text={stream.reasoning}/>}
+        <Reasoning text={stream.reasoning} live/>
         {stream.text && <div className="answer">{stream.text}</div>}
         <div className="event"><LoaderCircle className="spin"/>{stream.action || '正在思考…'}</div>
         {stream.code && <pre>{stream.code.slice(-240)}</pre>}

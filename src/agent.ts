@@ -87,6 +87,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
   const base = initialMessages(history, user, hooks.source(), model, modelTools(model.vision, exists()), hooks.diagnostic(hooks.source()))
   const rounds: Message[][] = []
   const reads = new Map<Message[], (ReadRange & { revision: number })[]>()
+  const queries = new Map<Message[], Set<string>>()
   let permitted: ReadRange[] = []
   let revision = hooks.revision()
   let retries = 0
@@ -98,7 +99,6 @@ export async function runAgent(connection: Connection, model: Model, history: En
   let attempted = false
   let transient = false
   let lastPreview = 0
-  const queries = new Set<string>()
   let previousCalls = ''
   let repeated = 0
   let budgetScale = 1.3
@@ -122,10 +122,11 @@ export async function runAgent(connection: Connection, model: Model, history: En
       if (name === 'skill') {
         detail = callArg(args.query)
         const key = detail.trim().toLowerCase() + ':' + line
-        if (queries.has(key)) result = '已返回该资料，请使用已有结果。'
+        if (queries.get(round)?.has(key) || rounds.some(previous => queries.get(previous)?.has(key))) result = '已返回该资料，请使用已有结果。'
         else {
           result = lookupSkill(await loadSkill(), detail, line > 1 ? line : undefined)
-          queries.add(key)
+          if (!queries.has(round)) queries.set(round, new Set())
+          queries.get(round)!.add(key)
         }
       } else if (name === 'read') {
         const code = hooks.source()
@@ -178,14 +179,16 @@ export async function runAgent(connection: Connection, model: Model, history: En
   }
 
   try {
-    for (let step = 0; step < 12; step++) {
+    while (true) {
       signal.throwIfAborted()
       revision = hooks.revision()
       const ranges = () => rounds.flatMap(r => reads.get(r) ?? []).filter(r => r.revision === revision).sort((a, b) => a.from - b.from)
       let tools = modelTools(model.vision, exists(), ranges().length > 0)
       let messages = [...base, ...rounds.flat()]
       while (rounds.length > 1 && estimatedInput(messages, tools) * budgetScale + model.output > model.context) {
-        reads.delete(rounds.shift()!)
+        const oldest = rounds.shift()!
+        reads.delete(oldest)
+        queries.delete(oldest)
         messages = [...base, ...rounds.flat()]
       }
       permitted = ranges()
@@ -193,7 +196,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
       const estimate = estimatedInput(messages, tools)
       const available = model.context - Math.ceil(estimate * budgetScale)
       if (available < 128) throw new Error('剩余上下文不足，请增加上下文长度或精简输入')
-      hooks.stream('', '', '')
+      hooks.stream('', '', '', '')
       const completion = await complete(connection, { ...model, output: Math.min(available, model.output) }, messages, tools, signal, delta => {
         if (signal.aborted) return
         const current = delta.calls.at(-1)?.function
@@ -201,7 +204,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
           reply('我会先' + names[current.name] + '，再根据预览确认结果。')
         }
         const code = current?.name === 'write' && !exists() ? partialCode(current.arguments) : ''
-        hooks.stream(error || hooks.revision() !== revision ? '' : delta.text, current ? names[current.name] : '', code, delta.reasoning)
+        hooks.stream(error || hooks.revision() !== revision ? '' : delta.text, current ? names[current.name] : '', code, delta.reasoning ?? '')
         if (code && hooks.revision() === revision && Date.now() - lastPreview > 420) {
           lastPreview = Date.now()
           const completeLines = code.slice(0, code.lastIndexOf('\n') + 1).trimEnd().replace(/\\$/, '')
@@ -249,6 +252,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
       if (images.length) round.push({ role: 'user', content: images.map(url => ({ type: 'image_url', image_url: { url } })) })
       // The editor holds the latest draft. Never resend a long patch or stale reads.
       if (written !== undefined && written !== revision && written === hooks.revision()) {
+        for (const previous of rounds) queries.delete(previous)
         rounds.length = 0
         reads.clear()
         round[0].tool_calls = calls.map(c => ['write', 'edit'].includes(c.function.name) && c.function.arguments.length > 500
@@ -256,7 +260,6 @@ export async function runAgent(connection: Connection, model: Model, history: En
       }
       rounds.push(round)
     }
-    throw new Error('已执行 12 轮，当前进度已保留，可继续对话')
   } finally {
     if (!signal.aborted && transient) hooks.preview(hooks.source())
   }

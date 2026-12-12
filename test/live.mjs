@@ -27,9 +27,24 @@ try {
   page.on('request', req => {
     if (req.url().endsWith('/chat/completions')) requests.push(req.postDataJSON())
   })
+  // Only count visible text changes. Providers can omit reasoning entirely.
+  const monitor = await page.locator('.conversation').evaluateHandle(chat => {
+    let previous = ''
+    let updates = 0
+    const observer = new MutationObserver(() => {
+      const box = chat.querySelector('.working .reasoning-text:not([hidden])')
+      const current = box && !box.querySelector('.reasoning-wait') ? box.textContent : ''
+      if (current && previous !== current) updates++
+      previous = current
+    })
+    observer.observe(chat, { childList:true, characterData:true, subtree:true })
+    return () => { observer.disconnect(); return updates }
+  })
   await page.locator('textarea').fill('先用 skill 搜索圆环，再用 write 写一条简单蓝色粒子圆环的 compose，半径 2，持续 5 秒。预览通过后简短回复。')
   await page.locator('textarea').press('Enter')
+  await page.locator('.working .reasoning-toggle').click()
   await page.locator('.working').waitFor({state:'hidden',timeout:150000})
+  console.log('Visible live reasoning updates:', await monitor.evaluate(stop => stop()))
   await page.getByText('已提交修改', {exact:true}).waitFor()
   assert.ok(requests.length >= 2 && requests.every(value => value.model === id))
   assert.equal(await frame.evaluate(() => performance.timeOrigin),initialTime)

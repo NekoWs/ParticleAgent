@@ -61,7 +61,8 @@ function harness(code = '') {
       return { error: value === 'bad' ? 'invalid' : undefined, count: 12, duration: 100, checked: 101 }
     },
     entry(entry: Omit<Entry,'id'>) { steps.push(entry.text) },
-    preview() {}, stream() {}, usage() {}, async capture() { return 'data:image/png;base64,xx' },
+    preview() {}, stream(_text: string, _action: string, _code: string, _reasoning?: string) {}, usage() {},
+    async capture() { return 'data:image/png;base64,xx' },
   }
   return { hooks, steps }
 }
@@ -113,6 +114,69 @@ test('repeat guard bounds unproductive calls', async t => {
   assert.equal(fetch.mock.callCount(), 3)
 })
 
+
+test('a task can finish after twelve rounds and recover trimmed skill results', async t => {
+  const { hooks, steps } = harness('粒'.repeat(4000))
+  const historyModel = { ...model, context: 7000, output: 1024 }
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    const { messages }: { messages: Message[] } = JSON.parse(String(init.body))
+    count++
+    if (count === 1 || count === 15) {
+      assert.ok(!messages.some(message => message.tool_call_id === 'call_skill'))
+      return reply('', call('skill', { query: '圆环' }))
+    }
+    if (count === 2 || count === 16) assert.match(String(messages.at(-1)?.content), /pdraw particle/)
+    if (count < 16) return reply('', call('read', { column: count }))
+    return reply('完成')
+  })
+  assert.deepEqual(await runAgent(connection, historyModel, [], user, hooks, new AbortController().signal), { wrote: false, error: '' })
+  assert.equal(count, 16)
+  assert.equal(steps.at(-1), '完成')
+})
+
+test('cancelling a task after twelve rounds stops any remaining tool calls', async t => {
+  const { hooks, steps } = harness()
+  const controller = new AbortController()
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++count === 13) controller.abort()
+    return reply('', call('read', { column: count }))
+  })
+  await assert.rejects(runAgent(connection, model, [], user, hooks, controller.signal), { name: 'AbortError' })
+  assert.equal(count, 13)
+  assert.equal(steps.filter(step => step === '读取当前代码').length, 12)
+})
+
+test('stream updates distinguish active model requests from completion and tools', async t => {
+  const { hooks } = harness()
+  const updates: [string, string, string | undefined][] = []
+  hooks.stream = (text, action, _code, reasoning) => updates.push([text, action, reasoning])
+  const event = (delta: object, finish_reason: string | null = null) =>
+    'data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'
+  let first = true
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (!first) return reply('完成')
+    first = false
+    return new Response(event({ content: '先读取' }) +
+      event({ reasoning_content: '确认代码' }) +
+      event({ tool_calls: [{ index: 0, ...call('read', {}) }] }, 'tool_calls') + 'data: [DONE]\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  await runAgent(connection, model, [], user, hooks, new AbortController().signal)
+  assert.deepEqual(updates, [
+    ['', '', ''],
+    ['先读取', '', ''],
+    ['先读取', '', '确认代码'],
+    ['先读取', '读取当前代码', '确认代码'],
+    ['', '', undefined],
+    ['', '读取当前代码', undefined],
+    ['', '', ''],
+    ['完成', '', ''],
+    ['', '', undefined],
+  ])
+})
 
 test('diff is atomic, unique, non-overlapping and limited to the returned range', () => {
   const source = 'alpha beta gamma\n' + 'a'.repeat(3900) + 'end'

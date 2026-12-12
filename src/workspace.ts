@@ -10,6 +10,7 @@ export let localModel: string | undefined
 const configKey = 'pa.settings'
 type Index = Pick<Project, 'id' | 'title' | 'updated'> & { usage: RecordUsage[] }
 export type Modal = 'settings' | 'history' | 'versions' | 'skills' | 'usage' | 'project'
+// An empty reasoning string marks a pending model response. Tool phases omit it.
 export type Stream = { text: string; action: string; code: string; reasoning?: string }
 
 function create(title: string, source: string): Project {
@@ -199,7 +200,7 @@ export async function send() {
   const user: Entry = { id: uid(), role: 'user', text: prompt, images }
   change({ entries: [...project.entries, user], draft: '', images: [],
     title: project.title === '新对话' ? prompt.slice(0, 20) : project.title }, true)
-  update({ stream: { text: '', action: '', code: '' } })
+  update({ stream: { text: '', action: '', code: '', reasoning: '' } })
   const connection = config.local ? { baseUrl: localURL, apiKey: '' } : { baseUrl: config.baseUrl, apiKey: config.apiKey }
   try {
     const result = await runAgent(connection, model, project.entries, user, {
