@@ -1,3 +1,4 @@
+import { t } from './i18n.ts'
 import type { Frame, Preview } from 'particle-viewer/src/preview/model.ts'
 
 export const reviewProgress = [.15, .40, .65, .88] as const
@@ -117,8 +118,8 @@ export function createVisualReview(duration: number, camera?: Preview['camera'])
       const transparent = count > 0 && !hasAlpha
       if (!rows.some(row => row.alpha) && firstVisible?.row.alpha) {
         const { tick, row } = firstVisible
-        return { transparent, review: '时刻采样错过可见输出 · tick ' + tick + ' 采样粒子 ' + row.count +
-          ' · 平均α ' + compact(row.alpha / row.sampled) + ' · 跨度XYZ ' + row.span.map(compact).join('×') }
+        return { transparent, review: t('agent.sampleMissing', { tick, count: row.count }) +
+          t('agent.sampleMissingDetail', { alpha: compact(row.alpha / row.sampled), span: row.span.map(compact).join('×') }) }
       }
       if (!rows.some(row => row.sampled)) return { transparent }
       const counts = rows.map(row => row.count).join('/')
@@ -126,14 +127,13 @@ export function createVisualReview(duration: number, camera?: Preview['camera'])
       const brightness = rows.map(row => compact((.2126 * row.red + .7152 * row.green + .0722 * row.blue) / (row.sampled || 1))).join('/')
       const span = [0, 1, 2].map(axis => compact(Math.max(...rows.map(row => row.span[axis])))).join('×')
       const totalAlpha = rows.reduce((sum, row) => sum + row.alpha, 0)
-      const color = totalAlpha ? ' · 色均值 #' + (['red', 'green', 'blue'] as const).map(channel => {
+      const color = totalAlpha ? t('agent.sampleColor', { color: (['red', 'green', 'blue'] as const).map(channel => {
         const value = rows.reduce((sum, row) => sum + row[channel], 0) / totalAlpha
         return Math.round(value * 255).toString(16).padStart(2, '0')
-      }).join('') : ''
+      }).join('') }) : ''
       const framing = rows.slice(1, 3).some(row => row.sampled >= 8 && row.clipped > row.alpha * .25)
-        ? ' · 主阶段部分粒子超出相机上下边界，检查主体中心、距离与视角' : ''
-      const review = '15/40/65/88%采样 · 粒子 ' + counts + ' · 平均α ' + alpha +
-        ' · 亮度×α ' + brightness + ' · 最大跨度XYZ ' + span + color + framing
+        ? t('agent.sampleFraming') : ''
+      const review = t('agent.sampleReview', { counts, alpha, brightness, span }) + color + framing
       return { transparent, review, bounds: rows.flatMap(row => row.bounds) }
     },
   }

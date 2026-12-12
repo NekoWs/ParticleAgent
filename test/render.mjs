@@ -14,7 +14,7 @@ const server = await createServer({ logLevel: 'error', server: {host:'127.0.0.1'
 await server.listen()
 const browser = await launch()
 try {
-  const page = await browser.newPage({ viewport:{width:1280, height:850} })
+  const page = await browser.newPage({ locale:'zh-CN', viewport:{width:1280, height:850} })
   page.on('pageerror', error => console.error(error.message))
   await page.emulateMedia({ reducedMotion:'reduce' })
   await page.goto(server.resolvedUrls.local[0])

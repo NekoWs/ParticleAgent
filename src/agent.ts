@@ -1,14 +1,16 @@
+import { language, t } from './i18n.ts'
+import { agent } from './locales/agent.ts'
 import { complete, estimatedInput, estimatedTokens, type Message, type Model, type Connection, type Tool, type Call, type Usage } from './api.ts'
 import { loadSkill, lookupToolHint } from './skill.ts'
 import { message, type Entry } from './types.ts'
-import { explainIssue, unwrapDocument } from './diagnostics.ts'
+import { explainIssue, hasIssueLocation, unwrapDocument } from './diagnostics.ts'
 import { patch, readPage, type ReadRange } from './patch.ts'
 import { defaultFilmstripFrames, maxFilmstripFrames, type Filmstrip, type FilmstripOptions } from './viewer-protocol.ts'
 import { CycleGuard, mergeEdits } from './tool-plan.ts'
 import { WorkContext } from './context.ts'
 import { designBrief, syntaxBrief } from './design.ts'
 
-export const system = '你是 ParticleAgent，编辑 ParticleDrawing .mcfunction。改动前简短回应。已有代码先 read 再 edit，空文件用 write。写入自动校验，报错重新 read 修复，完成后简述结果。只查缺失语法，资料足够就动手。问答直接答。'
+export const system = agent['agent.system'][0]
 const text = { type: 'string' }
 function tool(name: string, description: string, properties: object, required = Object.keys(properties)): Tool {
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } }
@@ -17,29 +19,29 @@ export function modelTools(vision: boolean, exists = false, read = false, long =
   const start = { type: 'integer', minimum: 1 }
   const tools: Tool[] = []
   if (!exists) {
-    tools.push(tool('write', '写完整 pdraw 命令，按需选择 compose、emitter 等。', { code: text }))
+    tools.push(tool('write', t('agent.toolWrite'), { code: text }))
   } else {
     tools.push(long
-      ? tool('read', '长文件用 find 定位原文或标识符，也可从 start 行 column 列分页', { find: text, start, column: start }, [])
-      : tool('read', '读取当前代码与报错，默认从首行开始', { start, column: start }, []))
-    tools.push(tool('validate', '检查现有代码。写入已自动校验', {}))
+      ? tool('read', t('agent.toolReadLong'), { find: text, start, column: start }, [])
+      : tool('read', t('agent.toolRead'), { start, column: start }, []))
+    tools.push(tool('validate', t('agent.toolValidate'), {}))
   }
-  tools.push(tool('skill', '按需查具体语法、函数或文件路径，避免同义重复查询', { query: text, start }, ['query']))
+  tools.push(tool('skill', t('agent.toolSkill'), { query: text, start }, ['query']))
   if (vision) {
     const seconds = { type:'number', minimum:0 }
-    tools.push(tool('snapshot', '查看当前帧。连续演出用 timeline=true 看全片胶片条（默认 ' + frames + ' 帧）。可传 frames 指定帧数，start/end 按秒复查局部。', {
+    tools.push(tool('snapshot', t('agent.toolSnapshot', { frames }), {
       timeline:{type:'boolean'}, frames:{...start, maximum:maxFilmstripFrames}, start:seconds, end:seconds,
     }, []))
   }
   // Append newly authorized actions. Reordering or deleting earlier tool
   // definitions destroys the reusable prefix for many prompt templates.
-  if (exists && read) tools.push(tool('edit', '一次提交所有不重叠的修改。old 为已读的唯一原文。可选 through 仅用于大段改写，此时 old 和 through 分别是唯一首尾原文，替换含两端。', {
+  if (exists && read) tools.push(tool('edit', t('agent.toolEdit'), {
     changes: { type: 'array', items: { type: 'object', properties: { old: text, through: text, replacement: text }, required: ['old', 'replacement'] } },
   }))
   return tools
 }
 
-type Check = { error?: string; duration: number; checked?: number; count?: number; warning?: string; review?: string }
+type Check = { error?: string; duration: number; checked?: number; count?: number; warning?: string; review?: string; timedOut?: boolean }
 interface Hooks {
   source(): string
   revision(): number
@@ -62,26 +64,32 @@ export function partialCode(json: string) {
   try { return JSON.parse('"' + body.replace(/"\s*\}?\s*$/, '') + '"') as string } catch { return '' }
 }
 
-const names: Record<string, string> = {
-  read: '读取当前代码', write: '编写粒子代码', edit: '修改代码片段', skill: '查阅特效技能', snapshot: '查看预览帧', validate: '校验粒子代码',
+const actionKeys = new Map<string, keyof typeof agent>([
+  ['read', 'agent.actionRead'], ['write', 'agent.actionWrite'], ['edit', 'agent.actionEdit'],
+  ['skill', 'agent.actionSkill'], ['snapshot', 'agent.actionSnapshot'], ['validate', 'agent.actionValidate'],
+])
+
+function actionName(name: string) {
+  const key = actionKeys.get(name)
+  return key ? t(key) : undefined
 }
 
 function callArg(arg: unknown, allowEmpty = false) {
-  if (typeof arg !== 'string' || (!allowEmpty && !arg.trim())) throw new Error('请提供有效的字符串参数')
+  if (typeof arg !== 'string' || (!allowEmpty && !arg.trim())) throw new Error(t('agent.stringArgument'))
   return arg
 }
 
 function taskMessages(user: Entry, source: string, model: Model, error?: string, guidance?: string) {
-  if (user.images?.length && !model.vision) throw new Error('请启用图片输入，或移除图片')
-  const info = source.trim() ? '当前 ' + source.split('\n').length + ' 行。' +
-    (source.length > 3600 ? '可用 read(find) 定位。' : '') +
-    (error ? '\n编辑器报错：' + error.slice(0, 480) : '') : ''
+  if (user.images?.length && !model.vision) throw new Error(t('agent.visionRequired'))
+  const info = source.trim() ? t('agent.currentLines', { lines: source.split('\n').length }) +
+    (source.length > 3600 ? t('agent.readFindAvailable') : '') +
+    (error ? '\n' + t('agent.editorError', { issue: error.slice(0, 480) }) : '') : ''
   const metadata = [guidance, info].filter(Boolean).join('\n')
-  const text = metadata ? metadata + '\n\n请求：' + user.text : user.text
+  const text = metadata ? t('agent.request', { metadata, request: user.text }) : user.text
   const current: Message = { role:'user', content:user.images?.length
     ? [{ type:'text', text }, ...user.images.map(url => ({ type:'image_url' as const, image_url:{url} }))]
     : text }
-  return [{ role:'system', content:system } as Message, current]
+  return [{ role:'system', content:t('agent.system') } as Message, current]
 }
 
 export function initialMessages(history: Entry[], user: Entry, source: string, model: Model, tools: Tool[], error?: string) {
@@ -90,7 +98,8 @@ export function initialMessages(history: Entry[], user: Entry, source: string, m
 
 export async function runAgent(connection: Connection, model: Model, history: Entry[], user: Entry, hooks: Hooks, signal: AbortSignal) {
   const exists = () => !!hooks.source().trim()
-  const brief = designBrief(user.text, exists())
+  const hadSource = exists()
+  const brief = () => designBrief(user.text, hadSource)
   const frameCount = model.filmstripFrames ?? defaultFilmstripFrames
   const availableTools = (read: boolean) => modelTools(model.vision, exists(), read, hooks.source().length > 3600, frameCount)
   const rounds: Message[][] = []
@@ -99,7 +108,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
   const queries = new Map<Message[], Set<string>>()
   let permitted: ReadRange[] = []
   let revision = hooks.revision()
-  let prefix: { revision: number; messages: Message[] } | undefined
+  let prefix: { revision: number; language: ReturnType<typeof language>; messages: Message[] } | undefined
   let retries = 0
   let verified: number | undefined
   let receipt: { version: number; check: Check } | undefined
@@ -126,7 +135,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
   async function invoke(call: Call, round: Message[], calls: Call[]) {
     const name = call.function.name
     if (name === 'write' || name === 'edit') attempted = true
-    let action = names[name] ?? '未知工具'
+    let action = actionName(name) ?? t('agent.unknownTool')
     let result = ''
     let pictures: string[] | undefined
     let detail = ''
@@ -138,11 +147,11 @@ export async function runAgent(connection: Connection, model: Model, history: En
       if (name === 'skill') {
         detail = callArg(args.query)
         const key = detail.trim().toLowerCase() + ':' + line
-        if (queries.get(round)?.has(key) || rounds.some(previous => queries.get(previous)?.has(key))) result = '已返回该资料，请使用已有结果。'
+        if (queries.get(round)?.has(key) || rounds.some(previous => queries.get(previous)?.has(key))) result = t('agent.queryAlreadyReturned')
         else {
           result = lookupToolHint(await loadSkill(), detail, line > 1 ? line : undefined)
           if ([...rounds, round].some(r => r.some(m => m.role === 'tool' && m.content === result)))
-            result = '与上面的资料相同，无需重复查阅。'
+            result = t('agent.querySameResult')
           if (!queries.has(round)) queries.set(round, new Set())
           queries.get(round)!.add(key)
         }
@@ -156,55 +165,55 @@ export async function runAgent(connection: Connection, model: Model, history: En
         const duplicate = hooks.revision() === revision && permitted.some(range => range.from <= from && range.to >= to)
         if (!duplicate) reads.set(round, [...reads.get(round) ?? [], { from, to, revision: hooks.revision() }])
         const issue = hooks.diagnostic(code)
-        result = (issue ? '编辑器报错：' + explainIssue(code, issue).slice(0, 480) + '\n' : '') +
-          (duplicate ? '该范围已读。原文仍可见时可直接 edit，已压缩则重新 read。' : content || '空')
-        detail = find ? '定位 ' + find.slice(0, 64) : '从第 ' + line + ' 行开始'
+        result = (issue ? t('agent.editorError', { issue: explainIssue(code, issue).slice(0, 480) }) + '\n' : '') +
+          (duplicate ? t('agent.readDuplicate') : content || t('agent.readEmpty'))
+        detail = find ? t('agent.readLocate', { find: find.slice(0, 64) }) : t('agent.readStart', { line })
       } else if (name === 'snapshot' && model.vision) {
         if (args.timeline === true || args.frames !== undefined || args.start !== undefined || args.end !== undefined) {
-          action = '查看胶片条'
+          action = t('agent.filmstripAction')
           const { frames = frameCount, start, end } = args
           if (!Number.isInteger(frames) || frames < 1 || frames > maxFilmstripFrames)
-            throw new Error('frames 应为 1–' + maxFilmstripFrames + ' 的整数')
+            throw new Error(t('agent.filmstripFrameBounds', { max: maxFilmstripFrames }))
           if ([start,end].some(n => n !== undefined && (!Number.isFinite(n) || n < 0)) || (end !== undefined && end <= (start ?? 0)))
-            throw new Error('起止时间应为秒数，结束时间须晚于开始时间')
-          hooks.stream('', '正在渲染 ' + frames + ' 帧胶片条…', '')
+            throw new Error(t('agent.filmstripTimeBounds'))
+          hooks.stream('', t('agent.filmstripRendering', { frames }), '')
           const strip = await hooks.filmstrip({ frames, start, end })
           pictures = strip.images
-          detail = frames + ' 帧 · ' + pictures.length + ' 张图 · ' + strip.times[0].toFixed(2) + '–' + strip.times.at(-1)!.toFixed(2) + ' 秒'
-          result = detail + '，按页从左至右、从上至下，标注帧号和秒数。'
+          detail = t('agent.filmstripDetail', { frames, images: pictures.length, start: strip.times[0].toFixed(2), end: strip.times.at(-1)!.toFixed(2) })
+          result = t('agent.filmstripResult', { detail })
         } else {
           pictures = [await hooks.capture()]
-          detail = result = '当前预览帧'
+          detail = result = t('agent.snapshotDetail')
         }
       } else if (name === 'write' || name === 'edit' || name === 'validate') {
         const writing = name !== 'validate'
-        if (hooks.revision() !== revision && (writing || written !== hooks.revision())) throw new Error('文档已变更，请重新 read')
+        if (hooks.revision() !== revision && (writing || written !== hooks.revision())) throw new Error(t('agent.documentChanged'))
         const source = hooks.source()
-        if (name === 'write' && source.trim()) throw new Error('已有代码只允许先 read 再 edit')
+        if (name === 'write' && source.trim()) throw new Error(t('agent.writeNeedsEmpty'))
         const code = name === 'validate' ? source : name === 'write'
           ? unwrapDocument(callArg(args.code)) : patch(source, args.changes, permitted)
-        if (code.length > 1_048_576) throw new Error('代码超过 1 MiB')
+        if (code.length > 1_048_576) throw new Error(t('agent.codeTooLong'))
         if (writing) {
-          if (failedDrafts.includes(code)) throw new Error('该草稿已校验失败，请换一种修复方式')
+          if (failedDrafts.includes(code)) throw new Error(t('agent.failedDraft'))
           wrote = true
           transient = false
           verified = undefined
           rejected = ''
           receipt = undefined
         }
-        hooks.stream('', '正在校验粒子代码…', '')
+        hooks.stream('', t('agent.checking'), '')
         const cached = !writing && receipt?.version === hooks.revision() && !hooks.diagnostic(code) ? receipt.check : undefined
         const checking = cached ?? (writing ? hooks.apply(code, name === 'write') : hooks.validate(code))
         const version = hooks.revision()
         if (writing) written = version
         const check = await checking
         signal.throwIfAborted()
-        if (hooks.revision() !== version || hooks.source() !== code) throw new Error('文档已变更，请重新 read')
-        error = rejected || check.error || (check.checked === Math.ceil(check.duration) + 1 ? '' : '缺少完整校验结果')
+        if (hooks.revision() !== version || hooks.source() !== code) throw new Error(t('agent.documentChanged'))
+        error = rejected || check.error || (check.checked === Math.ceil(check.duration) + 1 ? '' : t('agent.incompleteValidation'))
         failed = !!error
         if (writing) {
           misses = 0
-          if (check.error && (check.checked !== undefined || /第\s*\d+\s*行/.test(check.error)) && !check.error.includes('超时')) {
+          if (check.error && (check.checked !== undefined || hasIssueLocation(check.error)) && !check.timedOut) {
             failedDrafts.push(code)
             if (failedDrafts.length > 4) failedDrafts.shift()
           }
@@ -212,16 +221,16 @@ export async function runAgent(connection: Connection, model: Model, history: En
         }
         if (!failed) receipt = { version, check }
         if (!failed && written === version) verified = version
-        const summary = name === 'edit' ? args.changes.length + ' 处修改' : code.split('\n').length + ' 行'
-        const peak = check.count === undefined ? '' : ' · 峰值 ' + check.count + ' 粒子'
+        const summary = name === 'edit' ? t('agent.editSummary', { count: args.changes.length }) : t('agent.writeSummary', { count: code.split('\n').length })
+        const peak = check.count === undefined ? '' : t('agent.particlePeak', { count: check.count })
         warning = !!check.warning
-        detail = error || (check.warning ? '注意 · ' + check.warning : '预览通过 · ' + summary + ' · 已检查 ' + check.checked + ' 个时间点' + peak)
-        const next = brief ? '检查主体辨识度、构图和节奏。无需修改就直接回复，勿为确认重读。' : '已校验，无需重读，完成后简短回复。'
-        result = error ? '未通过，请 read 后 edit 修复：' + explainIssue(code, error).slice(0, 480)
-          : (warning ? '预览警告' : '预览通过') + '，已逐 tick 校验 0–' + check.duration + peak +
-            (check.review && brief ? '\n' + check.review : '') +
-            (check.warning ? '。注意：' + check.warning : writing ? '。' + next : '')
-      } else throw new Error('工具不可用')
+        detail = error || (check.warning ? t('agent.warningDetail', { warning: check.warning }) : t('agent.passedDetail', { summary, checked: check.checked!, peak }))
+        const next = brief() ? t('agent.checkDesign') : t('agent.checkedNext')
+        result = error ? t('agent.validationFailure', { issue: explainIssue(code, error).slice(0, 480) })
+          : t('agent.validationResult', { status: t(warning ? 'agent.previewWarning' : 'agent.previewPassed'), duration: check.duration, peak }) +
+            (check.review && brief() ? '\n' + check.review : '') +
+            (check.warning ? t('agent.validationWarning', { warning: check.warning }) : writing ? next : '')
+      } else throw new Error(t('agent.toolUnavailable'))
     } catch (e) {
       failed = true
       result = detail = message(e).slice(0, 450)
@@ -233,7 +242,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
     }
     signal.throwIfAborted()
     hooks.entry({ role: failed ? 'error' : warning ? 'warning' : 'action', text: action, detail, ...(pictures ? { images:pictures } : {}) })
-    if (misses >= 4) throw new Error('连续修改均未写入，已停止重复尝试，当前版本已保留')
+    if (misses >= 4) throw new Error(t('agent.mutationMissLimit'))
     round.push({ role: 'tool', tool_call_id: call.id, content: result })
     return pictures
   }
@@ -255,11 +264,13 @@ export async function runAgent(connection: Connection, model: Model, history: En
       const issue = hooks.diagnostic(hooks.source())
       // Keep history and the task introduction byte-identical between tool
       // calls. Fresh diagnostics are appended in tool results, never spliced in.
-      if (prefix?.revision !== revision) {
-        const guidance = brief && verified !== revision
-          ? brief + (exists() && !error ? '' : '\n' + syntaxBrief(user.text)) : ''
+      const lang = language()
+      if (prefix?.revision !== revision || prefix.language !== lang) {
+        const design = brief()
+        const guidance = design && verified !== revision
+          ? design + (exists() && !error ? '' : '\n' + syntaxBrief(user.text)) : ''
         const messages = taskMessages(user, hooks.source(), model, rounds.length ? undefined : issue, guidance)
-        prefix = { revision, messages }
+        prefix = { revision, language: lang, messages }
       }
       const base = prefix.messages
       const { messages, compressedTurns, compressedRounds } = context.pack(base, tools, rounds, model, budgetScale, removed => {
@@ -272,7 +283,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
       tools = availableTools(permitted.length > 0)
       const estimate = estimatedInput(messages, tools)
       const available = model.context - Math.ceil(estimate * budgetScale)
-      if (available < 128) throw new Error('剩余上下文不足，请增加上下文长度或精简输入')
+      if (available < 128) throw new Error(t('agent.contextLimit'))
       hooks.stream('', '', '', '')
       let lastParse = -Infinity
       let partial = ''
@@ -280,15 +291,16 @@ export async function runAgent(connection: Connection, model: Model, history: En
       const completion = await complete(connection, { ...model, output: Math.min(available, model.output) }, messages, tools, signal, delta => {
         if (signal.aborted) return
         const current = delta.calls.at(-1)?.function
-        if (current && !hasAnswer && !delta.text.trim() && names[current.name]) {
-          reply('我会先' + names[current.name] + '，再根据预览确认结果。')
+        const action = current ? actionName(current.name) : undefined
+        if (action && !hasAnswer && !delta.text.trim()) {
+          reply(t('agent.actionPreface', { action }))
         }
         if (current?.name === 'write' && empty && performance.now() - lastParse >= 50) {
           lastParse = performance.now()
           partial = partialCode(current.arguments)
         }
         const code = current?.name === 'write' ? partial : ''
-        hooks.stream(error || hooks.revision() !== revision ? '' : delta.text, current ? names[current.name] : '', code, delta.reasoning ?? '')
+        hooks.stream(error || hooks.revision() !== revision ? '' : delta.text, action ?? '', code, delta.reasoning ?? '')
         if (code && hooks.revision() === revision && Date.now() - lastPreview > 420) {
           lastPreview = Date.now()
           const completeLines = code.slice(0, code.lastIndexOf('\n') + 1).trimEnd().replace(/\\$/, '')
@@ -308,31 +320,31 @@ export async function runAgent(connection: Connection, model: Model, history: En
       const { text, calls, finish } = completion
       hooks.stream('', '', '')
       if (finish === 'length') {
-        if (!clipped && (calls.some(c => ['edit','write'].includes(c.function.name)) || (brief && !wrote && !text.trim())) && available >= model.output) {
+        if (!clipped && (calls.some(c => ['edit','write'].includes(c.function.name)) || (brief() && !wrote && !text.trim())) && available >= model.output) {
           clipped = true
-          rounds.push([{ role: 'user', content: '输出超限，未执行。请直接调用工具，精简代码，共用 let 和 repeat。' + (exists() ? '大段替换用 old 与 through 首尾定位。' : '') }])
+          rounds.push([{ role: 'user', content: t('agent.outputRetry', { replacement: exists() ? t('agent.outputRetryRange') : '' }) }])
           continue
         }
-        throw new Error('达到输出上限，可提高模型输出长度后继续')
+        throw new Error(t('agent.outputLimit'))
       }
       if (!['stop','tool_calls','function_call'].includes(finish))
-        throw new Error('模型异常结束，本轮操作未执行：' + finish.slice(0, 60))
+        throw new Error(t('agent.abnormalFinish', { finish: finish.slice(0, 60) }))
       if (!calls.length) {
-        if (finish !== 'stop') throw new Error('模型没有返回完整工具调用，本轮未执行')
-        if (!wrote && revision !== hooks.revision()) throw new Error('代码已手动更新，已丢弃过期回复')
-        if (wrote) error ||= verified !== hooks.revision() ? '当前版本尚未校验' : hooks.diagnostic(hooks.source()) ?? ''
+        if (finish !== 'stop') throw new Error(t('agent.incompleteCall'))
+        if (!wrote && revision !== hooks.revision()) throw new Error(t('agent.replyStale'))
+        if (wrote) error ||= verified !== hooks.revision() ? t('agent.versionUnverified') : hooks.diagnostic(hooks.source()) ?? ''
         if (error && attempted) {
           if (wrote && written !== hooks.revision()) return { wrote, error }
           if (retries++ >= 1) return { wrote, error }
-          rounds.push([{ role: 'user', content: '修改未通过，核对当前文档后重试，勿声称完成。' + error.slice(0, 320) }])
+          rounds.push([{ role: 'user', content: t('agent.validationRetry', { error: error.slice(0, 320) }) }])
           continue
         }
-        if (!text.trim()) throw new Error('模型未返回内容')
+        if (!text.trim()) throw new Error(t('agent.emptyCompletion'))
         reply(text, completion.reasoning)
         return { wrote, error }
       }
       reply(text, completion.reasoning)
-      if (!hasAnswer) reply('我会先' + (names[calls[0].function.name] ?? '检查当前效果') + '，再根据预览确认结果。')
+      if (!hasAnswer) reply(t('agent.actionPreface', { action: actionName(calls[0].function.name) ?? t('agent.actionFallback') }))
       cycles.observe(calls, revision)
       const reading = calls.filter(c => c.function.name === 'read').length
       const round: Message[] = [{ role: 'assistant', content: text || null, tool_calls: calls }]
@@ -354,11 +366,11 @@ export async function runAgent(connection: Connection, model: Model, history: En
           continue
         }
         if (!writing && seen.has(key)) {
-          round.push({ role:'tool', tool_call_id:call.id, content:'同批重复调用，见上方结果。' })
+          round.push({ role:'tool', tool_call_id:call.id, content:t('agent.duplicateCall') })
           continue
         }
         seen.add(key)
-        hooks.stream('', names[name], '')
+        hooks.stream('', actionName(name) ?? '', '')
         const pictures = await invoke(call, round, calls)
         if (writing) mutation = round.at(-1)
         if (pictures) images.push(...pictures)

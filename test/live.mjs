@@ -7,7 +7,7 @@ const server = await createServer({ server: { host: '127.0.0.1', port: 0 } })
 await server.listen()
 const browser = await launch()
 try {
-  const page = await browser.newPage({ viewport: { width:1280, height:800 } })
+  const page = await browser.newPage({ locale:'zh-CN', viewport: { width:1280, height:800 } })
   page.setDefaultTimeout(20_000)
   await page.goto(server.resolvedUrls.local[0])
   await page.getByTitle('模型设置').click()

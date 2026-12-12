@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import { readFile, readdir } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { launch } from './launch.mjs'
+import { verifyLanguages } from './language.mjs'
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port)))
 const assets = new Set((await readdir('dist', { recursive: true })).map(path => path.replaceAll('\\', '/')))
@@ -85,7 +86,7 @@ const provider = await listen(api)
 const browser = await launch()
 const errors = []
 try {
-  const context = await browser.newContext({ viewport: { width: 1366, height: 810 } })
+  const context = await browser.newContext({ locale:'zh-CN', viewport: { width: 1366, height: 810 } })
   const page = await context.newPage()
   page.setDefaultTimeout(12_000)
   page.on('pageerror', e => errors.push(e.message))
@@ -253,6 +254,16 @@ try {
   assert.equal(await page.locator('.turn-actions-list:visible .tool-event').count(), 2)
   const editNotice = button('修改代码片段')
   const editDetail = page.locator('.tool-event small').filter({hasText:'1 处修改'})
+  await editDetail.waitFor()
+  await button('语言').click()
+  await page.getByRole('menuitemradio',{name:'English'}).click()
+  await button('Edit code snippets').waitFor()
+  await page.locator('.tool-event small').filter({hasText:'Preview passed · Edits: 1 · Time points checked: 102'}).waitFor()
+  await words('修改采样数').waitFor()
+  await words('处理完成').nth(1).waitFor()
+  assert.equal(await frame.evaluate(() => performance.timeOrigin), ready)
+  await button('Language').click()
+  await page.getByRole('menuitemradio',{name:'简体中文'}).click()
   await editDetail.waitFor()
   await editNotice.click()
   await editDetail.waitFor({state:'hidden'})
@@ -428,6 +439,8 @@ try {
   console.log('Verified high defaults, custom entry, keyboard controls and a saved provider default')
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])
+  await context.close()
+  await verifyLanguages(browser,start)
   assert.deepEqual(missing, [])
   console.log('Verified persistence, concurrent tab index, mobile and subdirectory assets')
 } finally {

@@ -1,3 +1,4 @@
+import { matchesLabel, projectTitle, subscribeLanguage, t } from './i18n.ts'
 import { activate, activeProject, listProjects, readProject, saveProject } from './storage.ts'
 import { useSyncExternalStore } from 'react'
 import { runAgent } from './agent.ts'
@@ -8,14 +9,14 @@ import orbit from './orbit.mcfunction?raw'
 export const localURL = location.origin + '/__local/v1'
 export let localModel: string | undefined
 const configKey = 'pa.settings'
-type Index = Pick<Project, 'id' | 'title' | 'updated'> & { usage: RecordUsage[] }
+type Index = Pick<Project, 'id' | 'title' | 'titleKind' | 'updated'> & { usage: RecordUsage[] }
 export type Modal = 'settings' | 'history' | 'versions' | 'skills' | 'usage' | 'project'
 // An empty reasoning string marks a pending model response. Tool phases omit it.
 export type Stream = { text: string; action: string; code: string; reasoning?: string }
 
-function create(title: string, source: string): Project {
-  return { id: uid(), title, source, updated: Date.now(), draft: '', entries: [], images: [], usage: [],
-    versions: [version(source, '初始版本')] }
+function create(titleKind: 'project.new' | 'project.default', source: string): Project {
+  return { id: uid(), title:t(titleKind), titleKind, source, updated: Date.now(), draft: '', entries: [], images: [], usage: [],
+    versions: [version(source, t('project.initial'))] }
 }
 
 async function settings(): Promise<Settings> {
@@ -74,13 +75,15 @@ export function currentProject() { return state.project }
 
 export async function initialize() {
   const config = await settings()
+  subscribeLanguage(() => update({}))
+  const initialCode = '# ' + t('project.orbit') + '\n' + orbit
   try {
     const projects = await listProjects()
     const active = await activeProject()
     const project = active && await readProject(active)
-    state = { settings: config, projects, project: project || create('流光星环', orbit) }
+    state = { settings: config, projects, project: project || create('project.default', initialCode) }
   } catch {
-    state = { settings: config, projects: [], project: create('流光星环', orbit), failure: true }
+    state = { settings: config, projects: [], project: create('project.default', initialCode), failure: true }
   }
   viewer.show(state.project.source, true)
   if (!state.projects.some(p => p.id === state.project.id)) persist()
@@ -94,7 +97,7 @@ function persist() {
   const number = ++saveNumber
   void saveProject(state.project).then(({ index, conflict }) => {
     if (number === saveNumber) update({ projects: index, saving: false, failure: false })
-    if (conflict) flash('其他标签页的修改已保留为独立对话')
+    if (conflict) flash(t('project.conflict'))
   }).catch(() => update({ saving: false, failure: true }))
 }
 
@@ -111,7 +114,7 @@ export function change(fields: Partial<Project>, immediately = false) {
 export function configure(settings: Settings) {
   try {
     localStorage.setItem(configKey, JSON.stringify({ ...settings, effortVersion: 1 }))
-  } catch { flash('浏览器存储不可用，模型设置仅本次有效') }
+  } catch { flash(t('project.settingsTemporary')) }
   update({ settings, modal: undefined })
 }
 
@@ -133,14 +136,14 @@ export function edit(source: string) {
   clearTimeout(editTimer)
   editTimer = window.setTimeout(() => { editTimer = 0; viewer.show(source) }, 165)
   clearTimeout(snapshotTimer)
-  snapshotTimer = window.setTimeout(() => checkpoint('手动编辑'), 1600)
+  snapshotTimer = window.setTimeout(() => checkpoint(t('project.manual')), 1600)
 }
 
 export function replaceSource(source: string, title: string) {
   if (run) stop()
   clearTimeout(editTimer)
   editTimer = 0
-  checkpoint('手动编辑')
+  checkpoint(t('project.manual'))
   change({ source })
   checkpoint(title)
   viewer.show(source, true)
@@ -152,13 +155,13 @@ export async function switchProject(id?: string) {
   const requested = ++switchNumber
   if (id === state.project.id) return open()
   try {
-    const project = id ? await readProject(id) : create('新对话', '')
+    const project = id ? await readProject(id) : create('project.new', '')
     if (requested !== switchNumber) return
-    if (!project) throw new Error('未找到本地对话')
+    if (!project) throw new Error(t('project.missing'))
     if (run) stop()
     clearTimeout(editTimer)
     editTimer = 0
-    checkpoint('手动编辑')
+    checkpoint(t('project.manual'))
     if (state.saving) persist()
     revision++
     update({ project, modal: undefined })
@@ -176,8 +179,8 @@ export function stop(interject = false) {
   if (state.stream?.text || state.stream?.reasoning) append({ role: 'assistant', text: state.stream.text, reasoning: state.stream.reasoning, model: state.settings.current })
   update({ stream: undefined })
   viewer.show(state.project.source)
-  checkpoint('中断时的进度')
-  append({ role: 'notice', text: interject ? '已插话，保留上次修改' : '已停止' })
+  checkpoint(t('project.progress'))
+  append({ role: 'notice', text: interject ? t('project.interrupted') : t('project.stopped') })
   persist()
 }
 
@@ -187,19 +190,20 @@ export async function send() {
   const config = state.settings
   const model = config.models.find(m => m.id === config.current)
   if (!model || (!config.local && !config.baseUrl)) return open('settings')
-  if (images.length && !model.vision) return flash('请在模型设置中启用图片输入')
+  if (images.length && !model.vision) return flash(t('project.vision'))
   if (run) stop(true)
   if (editTimer) viewer.show(state.project.source)
   clearTimeout(editTimer)
   editTimer = 0
-  checkpoint('手动编辑')
+  checkpoint(t('project.manual'))
   const controller = new AbortController()
   run = controller
   const project = state.project
-  const prompt = draft.trim() || '根据参考图设计粒子特效'
+  const prompt = draft.trim() || t('project.imagePrompt')
   const user: Entry = { id: uid(), role: 'user', text: prompt, images }
   change({ entries: [...project.entries, user], draft: '', images: [],
-    title: project.title === '新对话' ? prompt.slice(0, 20) : project.title }, true)
+    ...((project.titleKind === 'project.new' || (!project.titleKind && matchesLabel(project.title, 'project.new')))
+      ? {title:prompt.slice(0, 20), titleKind:'custom' as const} : {}) }, true)
   update({ stream: { text: '', action: '', code: '', reasoning: '' } })
   const connection = config.local ? { baseUrl: localURL, apiKey: '' } : { baseUrl: config.baseUrl, apiKey: config.apiKey }
   try {
@@ -214,9 +218,9 @@ export async function send() {
       apply(code, reset) {
         clearTimeout(editTimer)
         editTimer = 0
-        checkpoint('手动编辑')
+        checkpoint(t('project.manual'))
         change({ source: code })
-        checkpoint('Agent 草稿')
+        checkpoint(t('project.draft'))
         return viewer.validate(code, reset)
       },
       entry: append,
@@ -235,12 +239,12 @@ export async function send() {
     if (result.wrote) {
       const version = state.project.versions.at(-1)
       if (result.error) {
-        append({ role: 'error', text: '未提交，已保留草稿', detail: result.error, version: version?.id })
-      } else if (version?.source === state.project.source && version.title === 'Agent 草稿') {
-        change({ versions: [...state.project.versions.slice(0, -1), { ...version, title: 'Agent 修改' }] })
-        append({ role: 'notice', text: '已提交修改', version: version.id })
+        append({ role: 'error', text: t('status.draft'), detail: result.error, version: version?.id })
+      } else if (version?.source === state.project.source && matchesLabel(version.title, 'project.draft')) {
+        change({ versions: [...state.project.versions.slice(0, -1), { ...version, title: t('project.edit') }] })
+        append({ role: 'notice', text: t('status.submitted'), version: version.id })
       }
-    } else if (result.error) append({ role: 'error', text: '未通过校验', detail: result.error })
+    } else if (result.error) append({ role: 'error', text: t('status.failed'), detail: result.error })
   } catch (e) {
     if (!controller.signal.aborted) append({ role: 'error', text: message(e) })
   } finally {
@@ -253,16 +257,17 @@ export async function send() {
 }
 
 export async function copy(text: string) {
-  try { await navigator.clipboard.writeText(text); flash('已复制') }
-  catch { flash('无法访问剪贴板，请手动复制') }
+  try { await navigator.clipboard.writeText(text); flash(t('status.copied')) }
+  catch { flash(t('status.noClipboard')) }
 }
 
 export async function download() {
-  const { title, source } = state.project
+  const { source } = state.project
+  const title = projectTitle(state.project)
   const { copyCommands, parseCommand } = await import('particle-viewer/src/command/parse.ts')
   const valid = !parseCommand(source).issue
   const content = valid ? copyCommands(source).replace(/^\//gm, '') + '\n' : source
-  if (!valid) flash('代码有错误，已按原文下载草稿')
+  if (!valid) flash(t('status.downloadDraft'))
   const anchor = document.createElement('a')
   anchor.href = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
   anchor.download = title.replace(/[\\/:*?"<>|]/g, '_') + '.mcfunction'

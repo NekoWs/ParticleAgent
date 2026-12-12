@@ -1,3 +1,5 @@
+import { language, t } from './i18n.ts'
+
 export interface Connection {
   baseUrl: string
   apiKey: string
@@ -85,7 +87,7 @@ class ProviderError extends Error {
 
 class IncompleteEventStreamError extends Error {
   constructor() {
-    super('流式响应在模型完成前中断。')
+    super(t('api.streamEnded'))
   }
 }
 
@@ -108,10 +110,10 @@ function endpoint(connection: Connection, path: 'models' | 'chat/completions'): 
   try {
     url = new URL(connection.baseUrl.trim())
   } catch {
-    throw new Error('API 地址必须是完整的 HTTP 或 HTTPS URL。')
+    throw new Error(t('api.invalidUrl'))
   }
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
-    throw new Error('API 地址必须使用 HTTP 或 HTTPS。请将密钥填在 API Key 字段中。')
+    throw new Error(t('api.credentials'))
   }
   const suppliedPath = url.pathname.replace(/\/+$/, '')
   const prefix = suppliedPath ? suppliedPath.replace(/\/(?:chat\/completions|models)$/, '') : '/v1'
@@ -121,7 +123,7 @@ function endpoint(connection: Connection, path: 'models' | 'chat/completions'): 
 }
 
 function abortIfNeeded(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('请求已取消。', 'AbortError')
+  if (signal?.aborted) throw new DOMException(t('api.cancelled'), 'AbortError')
 }
 
 function providerError(status: number, raw: string): ProviderError {
@@ -147,13 +149,13 @@ function publicError(error: unknown, apiKey: string, url: URL, signal?: AbortSig
       const queryEncoded = new URLSearchParams({ key: secret }).toString().slice(4)
       const variants = [secret, encoded, queryEncoded, JSON.stringify(secret).slice(1, -1)]
       for (const variant of variants) {
-        message = message.replaceAll(variant, '[已隐藏]')
-        message = message.replaceAll(variant.replace(/%[A-F\d]{2}/gi, (part) => part.toLowerCase()), '[已隐藏]')
+        message = message.replaceAll(variant, t('api.hidden'))
+        message = message.replaceAll(variant.replace(/%[A-F\d]{2}/gi, (part) => part.toLowerCase()), t('api.hidden'))
       }
     }
     message = message.replace(/\s+/g, ' ').trim().slice(0, 350)
-    const status = error.status >= 400 ? `（HTTP ${error.status}）` : ''
-    throw new Error(`模型服务返回错误${status}${message ? `：${message}` : '。'}`)
+    const status = error.status >= 400 ? t('api.http', {status: error.status}) : ''
+    throw new Error(t(message ? 'api.responseError' : 'api.noDetails', { status, message }))
   }
   throw error
 }
@@ -171,12 +173,13 @@ async function request(
     try {
       headers.set('Authorization', `Bearer ${apiKey.trim()}`)
     } catch {
-      throw new Error('API Key 包含无效的字符。')
+      throw new Error(t('api.invalidKey'))
     }
   }
   if (body) headers.set('Content-Type', 'application/json')
   if (url.origin === globalThis.location?.origin && url.pathname.startsWith('/__local/v1/')) {
     headers.set('X-ParticleAgent', '1')
+    headers.set('X-ParticleAgent-Language', language())
   }
   let response: Response
   try {
@@ -192,7 +195,7 @@ async function request(
     })
   } catch {
     abortIfNeeded(signal)
-    throw new Error('无法连接到模型服务。请检查 API 地址、网络和跨域设置。')
+    throw new Error(t('api.unreachable'))
   }
   if (!response.ok) throw providerError(response.status, await response.text().catch(() => ''))
   return response
@@ -203,7 +206,7 @@ async function responseText(response: Response, signal?: AbortSignal): Promise<s
     return await response.text()
   } catch {
     abortIfNeeded(signal)
-    throw new Error('读取模型服务响应时连接中断。')
+    throw new Error(t('api.connectionLost'))
   }
 }
 
@@ -214,7 +217,7 @@ function jsonContent(raw: string): JsonObject {
   } catch {
     // Invalid JSON from a service does not belong in the displayed error.
   }
-  if (!payload) throw new Error('模型服务返回了无法解析的响应。')
+  if (!payload) throw new Error(t('api.invalidResponse'))
   if (payload.error) throw providerError(200, raw)
   return payload
 }
@@ -228,7 +231,7 @@ export async function listModels(connection: Connection, signal?: AbortSignal): 
     const payload = jsonContent(await responseText(response, signal))
     abortIfNeeded(signal)
     const entries = payload.data ?? payload.models
-    if (!Array.isArray(entries)) throw new Error('模型服务返回的模型列表格式无效。')
+    if (!Array.isArray(entries)) throw new Error(t('api.invalidList'))
     const ids = entries.map((entry: unknown) => {
       const model = object(entry)
       return (string(model?.id) || string(model?.name) || string(entry)).trim()
@@ -244,7 +247,7 @@ function setEffort(body: JsonObject, model: Model): void {
   const path = model.effortField.split('.').map((part) => part.trim())
   const requestFields = ['model', 'messages', 'stream', 'stream_options', 'tools', 'max_tokens', 'max_completion_tokens']
   if (path.some((part) => !part || ['__proto__', 'constructor', 'prototype'].includes(part)) || requestFields.includes(path[0])) {
-    throw new Error('推理字段路径无效或与内置请求字段冲突。')
+    throw new Error(t('api.fieldConflict'))
   }
   let value: unknown = model.effort.trim()
   try {
@@ -398,16 +401,16 @@ class Accumulator {
   }
 
   result(messages: Message[], tools: Tool[]): Completion {
-    if (!this.seenChoice) throw new Error('模型服务未返回聊天结果。')
+    if (!this.seenChoice) throw new Error(t('api.noResult'))
     const delta = this.snapshot()
-    if (delta.calls.some((call) => !call.function.name)) throw new Error('模型服务返回了缺少函数名的工具调用。')
+    if (delta.calls.some((call) => !call.function.name)) throw new Error(t('api.noFunction'))
     return { ...delta, usage: this.getUsage(messages, tools), finish: this.finish || (delta.calls.length ? 'tool_calls' : 'stop') }
   }
 }
 
 async function* chunks(response: Response, signal: AbortSignal): AsyncGenerator<string> {
   const reader = response.body?.getReader()
-  if (!reader) throw new Error('模型服务返回了空响应。')
+  if (!reader) throw new Error(t('api.emptyResponse'))
   const decoder = new TextDecoder()
   let ended = false
   try {
@@ -418,7 +421,7 @@ async function* chunks(response: Response, signal: AbortSignal): AsyncGenerator<
         result = await reader.read()
       } catch {
         abortIfNeeded(signal)
-        throw new Error('读取模型服务响应时连接中断。')
+        throw new Error(t('api.connectionLost'))
       }
       ended = result.done
       const text = decoder.decode(result.value, { stream: !ended })

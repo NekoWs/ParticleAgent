@@ -1,3 +1,4 @@
+import { t } from './i18n.ts'
 import type { Frame, Preview } from 'particle-viewer/src/preview/model.ts'
 import type { FormulaInspection } from 'particle-viewer/src/command/formula.ts'
 import type { Command, ParsedCommand } from 'particle-viewer/src/command/parse.ts'
@@ -18,7 +19,7 @@ export function formulaHint(source: string, formulas: FormulaInspection[]) {
         if (char !== ')' || depth-- > 0) continue
         if (count < 3) {
           const line = source.slice(0, formula.from + call.index).split('\n').length
-          return '第 ' + line + ' 行 ' + call[1] + '(a, b, t) 需要 3 个参数'
+          return t('validation.args', {line, name:call[1]})
         }
         break
       }
@@ -34,12 +35,12 @@ export function outputError(frame: Frame, tick: number, hint?: FormulaHint) {
   const fields = output.fields.slice(0, 6).map(({ layer, field }) => layer ? layer.slice(0, 40) + '.' + field : field)
   return [
     'NaN ' + output.nan, 'Inf ' + (output.positiveInfinity + output.negativeInfinity),
-    output.floatOverflow && '浮点溢出 ' + output.floatOverflow,
+    output.floatOverflow && t('validation.overflow', { count:output.floatOverflow }),
     'tick ' + Number(tick.toFixed(3)), fields.join(', '), output.nan && hint?.(),
   ].filter(Boolean).join(' · ')
 }
 
-export type Validation = { checked: number; count: number; error?: string; review?: string; transparent?: boolean; bounds?: [number, number, number][] }
+export type Validation = { checked: number; count: number; timedOut?: boolean; error?: string; review?: string; transparent?: boolean; bounds?: [number, number, number][] }
 
 export function emptyOutputWarning(command: ParsedCommand, duration: number, count: number, transparent = false) {
   if (duration <= 0 || (count !== 0 && !transparent)) return
@@ -58,8 +59,8 @@ export function emptyOutputWarning(command: ParsedCommand, duration: number, cou
     }
   }
   if (command.kind === 'sequence' ? command.commands.some(entry => draws(entry.command)) : draws(command)) {
-    if (transparent) return '已输出粒子，但检查的时间点中粒子均完全透明。若预期可见效果，请检查 alpha 与淡入淡出。'
-    return '已检查的时间点均未输出粒子。若预期可见效果，请检查生成条件、where 筛选、生命周期和透明度。'
+    if (transparent) return t('validation.transparent')
+    return t('validation.empty')
   }
 }
 
@@ -87,13 +88,13 @@ export async function checkTimeline(
   let tick = 0
   const { duration } = preview
   const last = Math.ceil(duration)
-  if (!Number.isSafeInteger(last) || duration < 0) return { checked, count, error: '预览时长无效' }
+  if (!Number.isSafeInteger(last) || duration < 0) return { checked, count, error: t('validation.duration') }
   const visual = createVisualReview(duration, preview.camera)
-  const timeout = () => ({ checked, count, error: '校验超时，已检查 ' + checked + ' 个时间点' })
+  const timeout = () => ({ checked, count, timedOut:true, error: t('validation.timeout', { checked }) })
   try {
     let deadline = Math.min(start + 8, end)
     while (checked <= last) {
-      if (!current()) return { checked, count, error: '代码已更新，校验取消' }
+      if (!current()) return { checked, count, error: t('validation.cancelled') }
       const now = performance.now()
       if (now >= end) return timeout()
       tick = Math.min(checked, duration)

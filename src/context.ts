@@ -1,3 +1,4 @@
+import { language, t } from './i18n.ts'
 import { estimatedInput, estimatedTokens, type Message, type Model, type Tool } from './api.ts'
 import type { Entry } from './types.ts'
 
@@ -22,7 +23,7 @@ function excerpt(text: string, length: number) {
 }
 
 function digest(turns: Turn[], budget: number): Message[] {
-  const title = '【早期对话摘录，后续更正优先】'
+  const title = t('agent.historyTitle')
   let left = budget - estimatedTokens(title) - 12
   if (left < 10) return []
   const candidates = turns.map(({ messages }, index) => {
@@ -38,7 +39,7 @@ function digest(turns: Turn[], budget: number): Message[] {
   for (const { index, question, answer } of candidates) {
     if (left < 5) break
     if (!question || chosen.has(question)) continue
-    const text = '用户 ' + question
+    const text = t('agent.historyQuestion', { question })
     const size = estimatedTokens(text) + 2
     if (size > left) continue
     chosen.set(question, { index, text, answer })
@@ -46,7 +47,7 @@ function digest(turns: Turn[], budget: number): Message[] {
   }
   for (const line of chosen.values()) {
     if (!line.answer) continue
-    const suffix = ' → 回复 ' + line.answer
+    const suffix = t('agent.historyAnswer', { answer: line.answer })
     const size = estimatedTokens(suffix)
     if (size > left) continue
     line.text += suffix
@@ -74,7 +75,7 @@ export function planHistory(history: Entry[]) {
   }
   const recent = turns.slice(-keepTurns).reverse()
   const recentCost = recent.reduce((n, turn) => n + turn.cost, 0)
-  let previous: { budget:number; messages:Message[]; compressed:number; cost:number } | undefined
+  let previous: { budget:number; language: ReturnType<typeof language>; messages:Message[]; compressed:number; cost:number } | undefined
   return {
     reserveRecent(maximum: number) {
       // A turn too large to keep verbatim should only reserve digest space,
@@ -90,7 +91,8 @@ export function planHistory(history: Entry[]) {
       // A large recent turn can borrow from the output ceiling if necessary.
       const preferred = Math.max(recentCost + (turns.length > keepTurns ? digestLimit : 0), Math.min(target, historyLimit))
       const budget = Math.max(0, Math.floor(Math.min(maximum, preferred, total)))
-      if (previous?.budget === budget) return previous
+      const lang = language()
+      if (previous?.budget === budget && previous.language === lang) return previous
       let split = 0
       let left = budget
       if (total > budget) {
@@ -106,7 +108,7 @@ export function planHistory(history: Entry[]) {
       }
       const notes = split ? digest(turns.slice(0, split), Math.min(digestLimit, left)) : []
       const messages = notes.concat(turns.slice(split).flatMap(turn => turn.messages))
-      return previous = { budget, messages, compressed:split, cost:cost(messages) }
+      return previous = { budget, language: lang, messages, compressed:split, cost:cost(messages) }
     },
   }
 }
@@ -183,12 +185,12 @@ export class WorkContext {
       this.notes = this.notes.slice(-4)
     }
     const retry: Message[] = oversized ? [{ role:'user', content:
-      '最近一组工具结果过长，已省略，该组 read 已失效。请分批调用或缩小范围。' }] : []
+      t('agent.discardedRead') }] : []
     const spare = limit - used - cost(retry)
     const packed = this.history.pack(Math.max(0, target) * .5, spare)
     const remaining = spare - packed.cost
     const notes: Message[] = this.notes.length ? [{ role:'user', content:
-      '【本次操作摘录，编辑需以仍可见的 read 原文为准】\n' + this.notes.join('\n') }] : []
+      t('agent.operationExcerpts', { notes: this.notes.join('\n') }) }] : []
     const messages = [base[0], ...packed.messages, ...(cost(notes) <= remaining ? notes : []),
       ...base.slice(1), ...rounds.flat(), ...retry]
     return { messages, compressedTurns:packed.compressed, compressedRounds:this.compressed }

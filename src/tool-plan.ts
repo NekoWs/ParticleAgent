@@ -1,3 +1,4 @@
+import { t } from './i18n.ts'
 import type { Call } from './api.ts'
 
 // Multiple edits in one assistant response all refer to the same snapshot.
@@ -5,10 +6,10 @@ import type { Call } from './api.ts'
 export function mergeEdits(calls: Call[]) {
   const writes = calls.filter(c => c.function.name === 'edit' || c.function.name === 'write')
   if (writes.length < 2) return
-  if (writes.some(c => c.function.name !== 'edit')) throw new Error('请只提交一次 write 或一批 edit')
+  if (writes.some(c => c.function.name !== 'edit')) throw new Error(t('agent.mixedWrites'))
   const changes = writes.flatMap(c => {
     const parsed = JSON.parse(c.function.arguments)
-    if (!Array.isArray(parsed?.changes) || !parsed.changes.length) throw new Error('每次 edit 都需要 changes 数组')
+    if (!Array.isArray(parsed?.changes) || !parsed.changes.length) throw new Error(t('agent.editArray'))
     return parsed.changes
   })
   return { changes }
@@ -40,7 +41,7 @@ export class CycleGuard {
     for (let width = 1; width <= 4 && width * 3 <= list.length; width++) {
       const block = list.slice(-width)
       if (block.every((item, i) => item === list.at(i - 2 * width) && item === list.at(i - 3 * width)))
-        throw new Error('模型连续重复同一组操作，已停止以节省用量')
+        throw new Error(t('agent.cycleStopped'))
     }
   }
 }

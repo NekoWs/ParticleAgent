@@ -1,3 +1,4 @@
+import { t, language, matchesLabel, translateLabel } from './i18n.ts'
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, ListCollapse, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
@@ -11,9 +12,9 @@ import { useExitPresence } from './presence.ts'
 import './reasoning.css'
 
 const prompts = [
-  [Palette, '把星环改成日落配色', '把当前星环改成琥珀橙到玫瑰粉的日落渐变，保留运动轨迹。', '日落配色'],
-  [Orbit, '生成双螺旋星轨', '生成两股交织上升的蓝紫色双螺旋星轨，点缀少量流星，循环播放。', '双螺旋'],
-  [WandSparkles, '设计一个魔法阵', '设计一个逐层展开的金色魔法阵，带有发光符文和散落的星屑。', '魔法阵'],
+  [Palette, 'chat.sunset', 'chat.sunsetPrompt', 'chat.sunsetShort'],
+  [Orbit, 'chat.helix', 'chat.helixPrompt', 'chat.helixShort'],
+  [WandSparkles, 'chat.circle', 'chat.circlePrompt', 'chat.circleShort'],
 ] as const
 
 function Constellation() {
@@ -37,11 +38,11 @@ function Welcome({ choose }: { choose(text: string): void }) {
   const { project } = useWorkspace()
   return <div className="welcome">
     <Constellation/>
-    <h2>想做什么粒子特效？</h2>
-    <p>描述你的想法，或上传一张参考图。</p>
+    <h2>{t('chat.welcome')}</h2>
+    <p>{t('chat.welcomeHint')}</p>
     <div className="prompts">
       {prompts.slice(project.source.includes('stardust') ? 0 : 1).map(([Glyph, label, text, short]) =>
-        <button key={label} aria-label={label} onClick={() => choose(text)}><Glyph/><span>{label}</span><span className="short">{short}</span><ArrowUpRight/></button>)}
+        <button key={label} aria-label={t(label)} onClick={() => choose(t(text))}><Glyph/><span>{t(label)}</span><span className="short">{t(short)}</span><ArrowUpRight/></button>)}
     </div>
   </div>
 }
@@ -67,14 +68,14 @@ function Reasoning({ text, live = false }: { text?: string; live?: boolean }) {
   if (!visible) return null
   return <div className="reasoning" ref={panel}>
     <button type="button" className="reasoning-toggle" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
-      <ChevronDown aria-hidden="true"/>{expanded ? '收起思维链' : '展开思维链'}
+      <ChevronDown aria-hidden="true"/>{expanded ? t('chat.hideReasoning') : t('chat.showReasoning')}
     </button>
     <div className="reasoning-text" ref={content} id={id} hidden={!expanded} tabIndex={expanded ? 0 : undefined}
       onScroll={live ? e => {
         const box = e.currentTarget
         follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 12
       } : undefined}>
-      {expanded && (text || <span className="reasoning-wait">等待模型返回思考内容…</span>)}
+      {expanded && (text || <span className="reasoning-wait">{t('chat.reasoningWait')}</span>)}
     </div>
   </div>
 }
@@ -84,22 +85,22 @@ function ToolNotice({ text, detail, role, images }: { text: string; detail: stri
   const id = useId()
   return <div className={'event tool-event ' + role}>
     <button type="button" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {role === 'action' ? <Check/> : <CircleAlert/>}{text}<ChevronDown className="tool-arrow"/>
+      {role === 'action' ? <Check/> : <CircleAlert/>}{translateLabel(text)}<ChevronDown className="tool-arrow"/>
     </button>
-    <small id={id} hidden={!expanded}>{detail}</small>
+    <small id={id} hidden={!expanded}>{translateLabel(detail)}</small>
     {expanded && images?.length && <details className="capture-review">
-      <summary>查看模型收到的画面</summary>
-      {images.map((image,i) => <a key={i} href={image} download={'preview-' + (i + 1) + '.jpg'} title="下载原图">
-        <img loading="lazy" src={image} alt={text + ' · 第 ' + (i + 1) + ' 页'}/>
+      <summary>{t('chat.reviewCapture')}</summary>
+      {images.map((image,i) => <a key={i} href={image} download={'preview-' + (i + 1) + '.jpg'} title={t('chat.download')}>
+        <img loading="lazy" src={image} alt={t('chat.capturePage', { name: translateLabel(text), count: i + 1 })}/>
       </a>)}
     </details>}
   </div>
 }
 
-const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string }) {
+const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string; locale: ReturnType<typeof language> }) {
   const { role, text, images, detail, model, reasoning, version } = entry
   if (role === 'user') return <div className="user-bubble">
-    {images?.map((url,i) => <img src={url} key={i} alt="参考图"/>)}{text}</div>
+    {images?.map((url,i) => <img src={url} key={i} alt={t('chat.reference')}/>)}{text}</div>
   if (role === 'assistant') return <div className="answer">
     <div className="answer-name" title={model}><Sparkles/> {label || 'ParticleAgent'}</div>
     {reasoning && <Reasoning text={reasoning}/>}
@@ -109,8 +110,8 @@ const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string }
     return <ToolNotice text={text} detail={detail} role={role} images={images}/>
   return <div className={'event ' + role}>
     {role === 'error' ? <CircleAlert/> : role === 'action' ? <Check/> : <CircleCheck/>}
-    <span>{text}{detail && <small>{detail}</small>}</span>
-    {version && <button className="link" onClick={() => open('versions')}>查看版本</button>}
+    <span>{translateLabel(text)}{detail && <small>{translateLabel(detail)}</small>}</span>
+    {version && <button className="link" onClick={() => open('versions')}>{t('chat.viewVersion')}</button>}
   </div>
 })
 
@@ -121,7 +122,7 @@ function isToolEntry(entry: Entry) {
   return entry.role === 'action' || entry.role === 'warning' ||
     // Historic tool failures carry details. Run-level failures either have
     // their own fixed status or carry only a message.
-    (entry.role === 'error' && !!entry.detail && entry.text !== '未通过校验' && entry.text !== '未提交，已保留草稿')
+    (entry.role === 'error' && !!entry.detail && !matchesLabel(entry.text, 'status.failed') && !matchesLabel(entry.text, 'status.draft'))
 }
 
 function groupTurns(entries: Entry[]): Turn[] {
@@ -143,22 +144,22 @@ function TurnActions({ actions, active, expanded, toggle }: {
 }) {
   const id = useId()
   const latest = actions.at(-1)
-  const text = active || latest?.text || ''
+  const text = translateLabel(active || latest?.text || '')
   const tone = active ? '' : latest?.role ?? ''
   const Glyph = active ? LoaderCircle : tone === 'error' || tone === 'warning' ? CircleAlert : Check
   const count = actions.length + Number(!!active)
   return <div className="turn-actions">
     <button type="button" className="event turn-actions-toggle" data-tone={expanded ? undefined : tone}
       aria-expanded={expanded} aria-controls={id}
-      aria-label={expanded ? '收起本轮操作' : '展开本轮操作：' + text}
-      title={expanded ? '收起本轮操作' : text} onClick={toggle}>
+      aria-label={expanded ? t('chat.foldTurn') : t('chat.unfoldTurn', { name: text })}
+      title={expanded ? t('chat.foldTurn') : text} onClick={toggle}>
       {expanded ? <ListCollapse aria-hidden="true"/> : <Glyph aria-hidden="true" className={active ? 'spin' : undefined}/>}
-      <span>{expanded ? '操作记录 · ' + count + ' 项' : text}</span>
+      <span>{expanded ? t('chat.actions', { count }) : text}</span>
       <ChevronDown aria-hidden="true" className="turn-actions-arrow"/>
     </button>
     <div id={id} className="turn-actions-list" hidden={!expanded}>
-      {actions.map(entry => <Row key={entry.id} entry={entry}/>)}
-      {active && <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>{active}</div>}
+      {actions.map(entry => <Row key={entry.id} entry={entry} locale={language()}/>)}
+      {active && <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>{translateLabel(active)}</div>}
     </div>
   </div>
 }
@@ -182,23 +183,23 @@ function ModelPicker() {
   return <div ref={ref} className="model-picker" onKeyDown={e => {
     if (menu && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() }
   }}>
-    <button ref={trigger} aria-expanded={menu} aria-controls={menu ? id : undefined} title="选择模型" onClick={() => settings.models.length ? toggle(!menu) : open('settings')}>
-      <Cpu/><span title={settings.current}>{modelLabel(settings, settings.current) || '选择模型'}</span><ChevronDown/></button>
+    <button ref={trigger} aria-expanded={menu} aria-controls={menu ? id : undefined} title={t('chat.chooseModel')} onClick={() => settings.models.length ? toggle(!menu) : open('settings')}>
+      <Cpu/><span title={settings.current}>{modelLabel(settings, settings.current) || t('chat.chooseModel')}</span><ChevronDown/></button>
     {present && <div id={id} className="popover model-list floating-surface" inert={!menu}>
       {settings.models.map(m => <button key={m.id} onClick={() => { configure({ ...settings, current: m.id }); close() }}>
         <Cpu/><span title={m.id}>{m.alias || m.id}{m.alias && <small>{m.id}</small>}</span>{m.id === settings.current && <Check className="accent"/>}</button>)}
-      <button onClick={() => { close(); open('settings') }}><Settings2/>管理模型</button>
+      <button onClick={() => { close(); open('settings') }}><Settings2/>{t('chat.manageModels')}</button>
     </div>}
   </div>
 }
 
 function asImage(file: File): Promise<string> {
   if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type) || file.size > 4 * 1024 * 1024)
-    throw new Error('请选择小于 4 MB 的 PNG、JPEG、WebP 或 GIF')
+    throw new Error(t('chat.imageFormat'))
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.onerror = () => reject(new Error(t('chat.imageReadError')))
     reader.readAsDataURL(file)
   })
 }
@@ -246,26 +247,26 @@ export function Chat() {
   async function add(files: File[]) {
     if (!model?.vision) {
       open('settings')
-      flash('请为当前模型启用图片输入')
+      flash(t('chat.enableVision'))
       return
     }
-    if (files.length + images.length > 3) return flash('每条消息最多添加 3 张参考图')
+    if (files.length + images.length > 3) return flash(t('chat.imageLimit'))
     try {
       const data = await Promise.all(files.map(asImage))
       const current = currentProject()
       if (current.id !== project.id) return
-      if (current.images.length + data.length > 3) return flash('每条消息最多添加 3 张参考图')
+      if (current.images.length + data.length > 3) return flash(t('chat.imageLimit'))
       change({ images: current.images.concat(data) })
     }
     catch (e) { flash(message(e)) }
   }
   return <section className="panel chat">
     <header className="panel-head" data-drag>
-      <GripVertical className="handle"/><MessageSquare className="accent"/><h2>对话</h2>
+      <GripVertical className="handle"/><MessageSquare className="accent"/><h2>{t('chat.title')}</h2>
       <span className="grow"/>
-      <Icon title={compact ? '展开全部操作' : '收起全部操作'} onClick={toggleTools}><ListCollapse/></Icon>
-      <Icon title="历史对话" onClick={() => open('history')}><History/></Icon>
-      <Icon title="新建对话" onClick={() => switchProject()}><Plus/></Icon>
+      <Icon title={compact ? t('chat.expandActions') : t('chat.collapseActions')} onClick={toggleTools}><ListCollapse/></Icon>
+      <Icon title={t('chat.history')} onClick={() => open('history')}><History/></Icon>
+      <Icon title={t('chat.new')} onClick={() => switchProject()}><Plus/></Icon>
       <span className="divider"/><DockButton/>
     </header>
     <div className="conversation" ref={scroll} onScroll={e => {
@@ -286,23 +287,23 @@ export function Chat() {
         return <Fragment key={turn.id}>
           {turn.entries.map(entry => isToolEntry(entry)
             ? entry === firstAction ? actions : null
-            : <Row key={entry.id} entry={entry} label={entry.model && modelLabel(settings, entry.model)}/>)}
+            : <Row key={entry.id} entry={entry} locale={language()} label={entry.model && modelLabel(settings, entry.model)}/>)}
           {!firstAction && actions}
           {live && <div className="working" ref={working}>
             <Reasoning text={live.reasoning} live/>
             {live.text && <div className="answer">{live.text}</div>}
-            {!actions && <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>正在思考…</div>}
+            {!actions && <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>{t('chat.thinking')}</div>}
             {live.code && <pre>{live.code.slice(-240)}</pre>}
           </div>}
         </Fragment>
       })}
     </div>
     <div className="composer-wrap">
-      {last && <button className="compact-usage" title={(summary.estimated ? '≈ ' : '') + number(summary.total) + ' tokens'} onClick={() => open('usage')}>{summary.estimated && '≈ '}{compactTokens(summary.total)} tokens <span>·</span> {last.tokensPerSecond.toFixed(1)} t/s</button>}
+      {last && <button className="compact-usage" title={(summary.estimated ? '≈ ' : '') + t('chat.tokenCount', { count: number(summary.total) })} onClick={() => open('usage')}>{summary.estimated && '≈ '}{t('chat.tokenCount', { count: compactTokens(summary.total) })} <span>·</span> {t('chat.tokenSpeed', { speed: last.tokensPerSecond.toFixed(1) })}</button>}
       <div className="composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void add([...e.dataTransfer.files]) }}>
-        {!!images.length && <div className="attachments">{images.map((url, i) => <div key={i}><img src={url} alt="参考图"/>
-          <Icon title="移除图片" onClick={() => change({ images: images.filter((_, n) => n !== i) })}><X/></Icon></div>)}</div>}
-        <textarea rows={1} aria-label="消息" ref={input} value={draft} placeholder={stream ? '随时插话，发送后将中断当前任务…' : '描述你想要的粒子特效…'}
+        {!!images.length && <div className="attachments">{images.map((url, i) => <div key={i}><img src={url} alt={t('chat.reference')}/>
+          <Icon title={t('chat.removeImage')} onClick={() => change({ images: images.filter((_, n) => n !== i) })}><X/></Icon></div>)}</div>}
+        <textarea rows={1} aria-label={t('chat.message')} ref={input} value={draft} placeholder={stream ? t('chat.interruptPlaceholder') : t('chat.placeholder')}
           onChange={e => change({ draft: e.target.value })}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void add([...e.clipboardData.files]) } }}
           onKeyDown={e => {
@@ -313,14 +314,14 @@ export function Chat() {
           <input ref={attach} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={e => {
             void add([...(e.target.files ?? [])]); e.target.value = ''
           }}/>
-          <Icon title="添加参考图" onClick={() => {
+          <Icon title={t('chat.addImage')} onClick={() => {
             if (model?.vision) attach.current?.click()
-            else { open('settings'); flash('请为当前模型启用图片输入') }
+            else { open('settings'); flash(t('chat.enableVision')) }
           }}><ImagePlus/></Icon>
           <span className="divider"/><ModelPicker/>
           <span className="grow"/>
-          {stream && <Icon title="停止" className="stop" onClick={() => stop()}><Square fill="currentColor"/></Icon>}
-          {(!stream || pending) && <Icon title={stream ? '插话并发送' : '发送'} className="submit" disabled={!pending} onClick={submit}><ArrowUp/></Icon>}
+          {stream && <Icon title={t('chat.stop')} className="stop" onClick={() => stop()}><Square fill="currentColor"/></Icon>}
+          {(!stream || pending) && <Icon title={stream ? t('chat.interrupt') : t('chat.send')} className="submit" disabled={!pending} onClick={submit}><ArrowUp/></Icon>}
         </div>
       </div>
     </div>

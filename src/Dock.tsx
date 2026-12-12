@@ -1,3 +1,4 @@
+import { t } from './i18n.ts';
 import { PanelBottom, PanelLeft, PanelRight, PanelTop, PanelsTopLeft, SquareDashed } from 'lucide-react';
 import {
   createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
@@ -29,11 +30,11 @@ const defaultLayout: Layout = { floating: false, position: { x: .5, y: .5 } };
 const DockContext = createContext<{ placement: Placement; place: (placement: Placement) => void } | null>(null);
 
 const choices = [
-  { placement: 'left', label: '停靠左侧', Icon: PanelLeft },
-  { placement: 'right', label: '停靠右侧', Icon: PanelRight },
-  { placement: 'top', label: '停靠上方', Icon: PanelTop },
-  { placement: 'bottom', label: '停靠下方', Icon: PanelBottom },
-  { placement: 'float', label: '悬浮', Icon: SquareDashed },
+  { placement: 'left', label: 'dock.left', Icon: PanelLeft },
+  { placement: 'right', label: 'dock.right', Icon: PanelRight },
+  { placement: 'top', label: 'dock.top', Icon: PanelTop },
+  { placement: 'bottom', label: 'dock.bottom', Icon: PanelBottom },
+  { placement: 'float', label: 'dock.float', Icon: SquareDashed },
 ] as const;
 
 function savedLayout(): Layout {
@@ -232,7 +233,7 @@ export function Dock({ chat, viewer }: { chat: ReactNode; viewer: ReactNode }) {
         </div>
         <div className="viewer-pane">{viewer}</div>
         <div
-          className="dock-splitter" hidden={Boolean(floating)} tabIndex={0} role="separator" aria-label="调整聊天面板大小"
+          className="dock-splitter" hidden={Boolean(floating)} tabIndex={0} role="separator" aria-label={t('dock.resize')}
           aria-orientation={sideDock(edge) ? 'vertical' : 'horizontal'} aria-valuemin={Math.round(split.min)}
           aria-valuemax={Math.round(split.max)} aria-valuenow={Math.round(split.pixels)} onPointerDown={splitDrag} onKeyDown={splitKey}
         />
@@ -308,16 +309,16 @@ export function DockButton() {
   return (
     <>
       <button
-        ref={trigger} className="icon-btn" type="button" title="聊天面板布局" aria-label="聊天面板布局"
+        ref={trigger} className="icon-btn" type="button" title={t('dock.layout')} aria-label={t('dock.layout')}
         aria-expanded={open} aria-haspopup="menu" aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}
         onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}
       ><PanelsTopLeft size={16} aria-hidden="true" /></button>
       {present && createPortal(
-        <div id={id} ref={menu} className="dock-menu floating-surface" role="menu" aria-label="聊天面板布局" inert={!open} onKeyDown={menuKey}>
+        <div id={id} ref={menu} className="dock-menu floating-surface" role="menu" aria-label={t('dock.layout')} inert={!open} onKeyDown={menuKey}>
           {choices.map(({ placement, label, Icon }) => (
             <button key={placement} type="button" role="menuitemradio" aria-checked={dock.placement === placement}
               onClick={() => { dock.place(placement); close(); }}>
-              <Icon size={16} aria-hidden="true" />{label}
+              <Icon size={16} aria-hidden="true" />{t(label)}
             </button>
           ))}
         </div>, document.body,

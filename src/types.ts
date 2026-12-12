@@ -1,3 +1,4 @@
+import { t } from './i18n.ts'
 import { K } from './tokens.ts'
 import type { Usage, Connection, Model } from './api.ts'
 
@@ -28,6 +29,7 @@ export function cacheSummary(records: Pick<Usage, 'input' | 'cached' | 'cacheRep
 export type Project = {
   id: string
   title: string
+  titleKind?: 'project.new' | 'project.default' | 'custom'
   updated: number
   source: string
   entries: Entry[]
@@ -52,4 +54,4 @@ export const defaultModel = (id: string): Model => ({
 })
 export const uid = () => crypto.randomUUID()
 export const version = (source: string, title: string): Version => ({ id: uid(), time: Date.now(), source, title })
-export const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试'
+export const message = (error: unknown) => error instanceof Error ? error.message : t('app.failure')

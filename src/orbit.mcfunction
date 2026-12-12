@@ -1,4 +1,3 @@
-# 流光星环 · 12 秒无缝循环
 pdraw camera look ~ ~6.6 ~11.3 ~ ~2.5 ~ 38 0
 pdraw particle compose stardust at ~ ~3 ~ {
   let sec = time.s

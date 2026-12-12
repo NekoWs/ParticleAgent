@@ -1,3 +1,4 @@
+import { language, t } from './i18n.ts'
 import type { Filmstrip, FilmstripOptions, ViewerCommand, ViewerEvent } from './viewer-protocol.ts'
 
 export type FrameState = Extract<ViewerEvent, { type: 'state' }>
@@ -30,6 +31,7 @@ export class ViewerBridge {
     if (!this.frame || source !== this.frame.contentWindow || origin !== location.origin || !data) return
     if (data.type === 'ready') {
       this.connected = true
+      this.send({ type:'language', value:language() })
       this.send({ type: 'speed', value: this.options.speed })
       this.send({ type: 'grid', value: this.options.grid })
       this.send({ type: 'loop', value: this.options.loop })
@@ -37,6 +39,7 @@ export class ViewerBridge {
     } else if (data.type === 'state') {
       if (data.id !== this.active.id) return
       this.state = data
+      if (data.error) this.failure = data.error
       for (const fn of this.listeners) fn()
     } else if (data.type === 'loaded' || data.type === 'capture') {
       if (data.type === 'loaded' && data.id === this.active.id) this.failure = data.error
@@ -88,24 +91,24 @@ export class ViewerBridge {
   async validate(source: string, reset: boolean) {
     const id = ++this.sequence
     const result = await this.request({ type: 'load', source, reset, id, verify: true })
-    if (id !== this.active.id) return { error: '代码已更新，校验取消', duration: 0, count: 0 }
+    if (id !== this.active.id) return { error: t('validation.cancelled'), duration: 0, count: 0 }
     if (result?.type === 'loaded' && (result.error || result.checked === Math.ceil(result.duration) + 1)) return result
-    return { error: '未收到完整校验结果，请重新校验', duration: 0, count: 0 }
+    return { error: t('validation.incomplete'), duration: 0, count: 0 }
   }
 
   private async take(options: { timeline?: boolean } | FilmstripOptions, source: string, signal?: AbortSignal) {
-    if (source !== this.active.source || this.diagnostic(source)) throw new Error('当前版本未能正常预览，请先 read 核对')
+    if (source !== this.active.source || this.diagnostic(source)) throw new Error(t('capture.read'))
     const version = this.active.id
     const result = await this.request({ type: 'capture', id: ++this.sequence, ...options }, signal)
     signal?.throwIfAborted()
-    if (version !== this.active.id) throw new Error('预览已切换，截图已丢弃')
-    if (result?.type !== 'capture' || result.error) throw new Error(result?.error || '当前画面不可用')
+    if (version !== this.active.id) throw new Error(t('capture.stale'))
+    if (result?.type !== 'capture' || result.error) throw new Error(result?.error || t('capture.noImage'))
     return result
   }
 
   async capture(timeline = false, source = this.active.source) {
     const {image} = await this.take({timeline}, source)
-    if (!image) throw new Error('未收到截图')
+    if (!image) throw new Error(t('capture.missing'))
     return image
   }
 
@@ -114,7 +117,7 @@ export class ViewerBridge {
     if (!images?.length || !times || times.length !== options.frames ||
         images.some(url => !url.startsWith('data:image/jpeg;base64,')) ||
         times.some((time, index) => !Number.isFinite(time) || time < 0 || (index && time < times[index - 1])))
-      throw new Error('胶片条数据不完整')
+      throw new Error(t('capture.incomplete'))
     return {images, times}
   }
 }

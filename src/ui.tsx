@@ -1,3 +1,4 @@
+import { t, language } from './i18n.ts'
 import { createContext, useContext, useId, useLayoutEffect, useRef, type ReactNode, type ComponentProps } from 'react'
 import { X } from 'lucide-react'
 import { open } from './workspace.ts'
@@ -22,14 +23,14 @@ export function ModalFrame({ title, children, wide }: { title: ReactNode; childr
     onCancel={e => { e.preventDefault(); if (active) open() }}
     onClick={e => { if (active && e.target === dialog.current) open() }}>
     <div className="modal-inner">
-      <div className="modal-head"><h2 id={titleId}>{title}</h2><Icon title="关闭" onClick={() => open()}><X /></Icon></div>
+      <div className="modal-head"><h2 id={titleId}>{title}</h2><Icon title={t('dialogs.close')} onClick={() => open()}><X /></Icon></div>
       {children}
     </div>
   </dialog>
 }
 
 export function timestamp(at: number) {
-  return new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+  return new Date(at).toLocaleString(language(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }
 
-export const number = (n: number) => n.toLocaleString('en-US')
+export const number = (n: number) => n.toLocaleString(language())

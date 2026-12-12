@@ -1,10 +1,10 @@
+import { t } from './i18n.ts'
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 import './effort-input.css'
 
 const values = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']
-const defaultLabel = '跟随服务默认值'
 const menuGap = 6
 
 interface Placement {
@@ -14,6 +14,7 @@ interface Placement {
 }
 
 export function EffortInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const defaultLabel = t('settings.effortDefault')
   const id = useId()
   const field = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -126,7 +127,7 @@ export function EffortInput({ value, onChange }: { value: string; onChange: (val
   }
 
   return <div className="effort-input">
-    <label htmlFor={id}>思考强度</label>
+    <label htmlFor={id}>{t('settings.effort')}</label>
     <div className="field" ref={field} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
     }}>
@@ -137,7 +138,7 @@ export function EffortInput({ value, onChange }: { value: string; onChange: (val
         onClick={() => { if (!open) { setActive(selected); setOpen(true) } }}
         onChange={event => { onChange(event.target.value); setActive(-1) }}
         onKeyDown={handleKey}/>
-      <button type="button" tabIndex={-1} className="icon-btn effort-trigger" aria-label="思考强度预设"
+      <button type="button" tabIndex={-1} className="icon-btn effort-trigger" aria-label={t('settings.effortPresets')}
         aria-expanded={open} aria-controls={open && placement ? id + '-values' : undefined}
         onMouseDown={event => event.preventDefault()} onClick={() => {
           input.current?.focus({ preventScroll: true })
@@ -146,7 +147,7 @@ export function EffortInput({ value, onChange }: { value: string; onChange: (val
         }}><ChevronDown aria-hidden="true"/></button>
     </div>
     {placement && createPortal(
-      <div id={id + '-values'} ref={menu} role="listbox" aria-label="思考强度预设" aria-hidden={!open}
+      <div id={id + '-values'} ref={menu} role="listbox" aria-label={t('settings.effortPresets')} aria-hidden={!open}
         className="popover effort-menu" data-open={open} data-above={placement.above} style={placement.style}>
         {values.map((option, index) => <div key={option} id={optionId(index)} role="option" aria-selected={selected === index}
           data-active={active === index} onMouseDown={event => event.preventDefault()}

@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Box, Check, ChevronDown, CodeXml, Crosshair, Download, Grid2x2, Maximize, Minimize, Pause, Play, Repeat2, RotateCcw, Scan, StepBack, StepForward, View } from 'lucide-react'
+import { t } from './i18n.ts'
 import { viewer } from './bridge.ts'
 import { Icon, number } from './ui.tsx'
 import { change, download, send as sendPrompt, useWorkspace } from './workspace.ts'
@@ -18,19 +19,19 @@ const Stage = memo(function Stage() {
   return <div className="stage">
     <iframe ref={viewer.attach} src="./viewer.html" title="ParticleViewer" allow="fullscreen" />
     <div className="hud">
-      <span className="tag"><span className="dot"/>{state.mode === 'cpu' ? 'CPU' : '透视'}</span>
-      <span>{number(state.count)} 粒子</span>
-      <span>{state.fps} FPS</span>
+      <span className="tag"><span className="dot"/>{state.mode === 'cpu' ? t('preview.cpu') : t('preview.perspective')}</span>
+      <span>{state.count === 1 ? t('preview.one') : t('preview.count', {count:number(state.count)})}</span>
+      <span>{t('preview.fps', {fps:state.fps})}</span>
     </div>
-    {!state.mode ? <div className="stage-label">正在加载 ParticleViewer…</div> :
-      !project.source.trim() && state.count === 0 && <div className="stage-label"><Box/>等待粒子代码</div>}
+    {!state.mode ? <div className="stage-label">{t('preview.loading')}</div> :
+      !project.source.trim() && state.count === 0 && <div className="stage-label"><Box/>{t('preview.empty')}</div>}
     {state.error ? <div className="diagnostic">
       <span>{state.error}</span>
       {!stream && !project.draft && !project.images.length && viewer.diagnostic(project.source) &&
         <button className="link" onClick={() => {
-          change({ draft: '请修复当前编辑器报错，只修改出错的部分，保留原有特效设计并验证结果。' })
+          change({ draft: t('preview.fixPrompt') })
           void sendPrompt()
-        }}>让 Agent 修复</button>}
+        }}>{t('preview.fix')}</button>}
     </div> : <div className="watermark">ParticleViewer</div>}
   </div>
 })
@@ -109,12 +110,12 @@ function PlaybackSpeed({ speed, rate }: { speed: number; rate(value: number): vo
   }
 
   return <div ref={picker} className="speed" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
-    <button ref={trigger} className="speed-trigger" type="button" title="播放速度" aria-label="播放速度"
+    <button ref={trigger} className="speed-trigger" type="button" title={t('preview.speed')} aria-label={t('preview.speed')}
       aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => setOpen(!open)} onKeyDown={e => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setOpen(true) }
       }}>{speed}×<ChevronDown aria-hidden="true"/></button>
-    {present && <div id={id} ref={menu} className="popover speed-menu floating-surface" role="menu" aria-label="播放速度"
+    {present && <div id={id} ref={menu} className="popover speed-menu floating-surface" role="menu" aria-label={t('preview.speed')}
       inert={!open} onKeyDown={menuKey}>
       {playbackRates.map(value => <button key={value} type="button" role="menuitemradio" aria-checked={speed === value} tabIndex={-1}
         onClick={() => { rate(value); close() }}><span>{value}×</span>{speed === value && <Check aria-hidden="true"/>}</button>)}
@@ -125,17 +126,17 @@ function PlaybackSpeed({ speed, rate }: { speed: number; rate(value: number): vo
 function Playback({ loop, speed, toggle, rate }: { loop: boolean; speed: number; toggle(): void; rate(value: number): void }) {
   const { playing, tick, duration } = useSyncExternalStore(viewer.subscribe, viewer.snapshot)
   return <div className="transport">
-    <Icon title="重新播放" disabled={!duration} onClick={() => send({ type: 'replay' })}><RotateCcw/></Icon>
-    <Icon title="上一帧" className="step" disabled={!duration || tick <= 0} onClick={() => send({ type: 'seek', tick: Math.round(tick) - 1 })}><StepBack/></Icon>
-    <Icon title={playing ? '暂停' : '播放'} className="play" disabled={!duration} onClick={() => send({ type: playing ? 'pause' : 'play' })}>{playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}</Icon>
-    <Icon title="下一帧" className="step" disabled={!duration || tick >= duration} onClick={() => send({ type: 'seek', tick: Math.round(tick) + 1 })}><StepForward/></Icon>
+    <Icon title={t('preview.replay')} disabled={!duration} onClick={() => send({ type: 'replay' })}><RotateCcw/></Icon>
+    <Icon title={t('preview.previous')} className="step" disabled={!duration || tick <= 0} onClick={() => send({ type: 'seek', tick: Math.round(tick) - 1 })}><StepBack/></Icon>
+    <Icon title={playing ? t('preview.pause') : t('preview.play')} className="play" disabled={!duration} onClick={() => send({ type: playing ? 'pause' : 'play' })}>{playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}</Icon>
+    <Icon title={t('preview.next')} className="step" disabled={!duration || tick >= duration} onClick={() => send({ type: 'seek', tick: Math.round(tick) + 1 })}><StepForward/></Icon>
     <time>{timecode(tick)}</time>
-    <input type="range" aria-label="播放进度" min="0" max={duration || 1} step=".01" value={tick} disabled={!duration}
+    <input type="range" aria-label={t('preview.seek')} min="0" max={duration || 1} step=".01" value={tick} disabled={!duration}
       style={{ '--progress': (duration ? tick / duration * 100 : 0) + '%' } as CSSProperties}
       onChange={e => send({ type: 'seek', tick: e.target.valueAsNumber })}/>
     <time className="end">{timecode(duration)}</time>
     <PlaybackSpeed speed={speed} rate={rate}/>
-    <Icon title="循环播放" aria-pressed={loop} onClick={toggle}><Repeat2/></Icon>
+    <Icon title={t('preview.loop')} aria-pressed={loop} onClick={toggle}><Repeat2/></Icon>
   </div>
 }
 
@@ -162,15 +163,15 @@ export function Preview() {
   }, [])
   return <section className={'panel preview' + (full ? ' expanded' : '')} ref={panel}>
     <header className="panel-head">
-      <button className="tab" aria-pressed={!code} onClick={() => showCode(false)}><Box/>实时预览</button>
-      <button className="tab" aria-pressed={code} onClick={() => showCode(!code)}><CodeXml/>代码</button>
+      <button className="tab" aria-pressed={!code} onClick={() => showCode(false)}><Box/>{t('preview.live')}</button>
+      <button className="tab" aria-pressed={code} onClick={() => showCode(!code)}><CodeXml/>{t('preview.code')}</button>
       <span className="grow"/>
-      <Icon title="显示网格" aria-pressed={grid} onClick={() => setGrid(!grid)}><Grid2x2/></Icon>
-      <Icon title="适应画面" onClick={() => send({ type: 'fit' })}><Scan/></Icon>
-      <Icon title="重置视角" onClick={() => send({ type: 'reset' })}><Crosshair/></Icon>
+      <Icon title={t('preview.grid')} aria-pressed={grid} onClick={() => setGrid(!grid)}><Grid2x2/></Icon>
+      <Icon title={t('preview.fit')} onClick={() => send({ type: 'fit' })}><Scan/></Icon>
+      <Icon className="reset-camera" title={t('preview.reset')} onClick={() => send({ type: 'reset' })}><Crosshair/></Icon>
       <span className="divider"/>
-      <Icon title="下载 .mcfunction" disabled={!project.source} onClick={download}><Download/></Icon>
-      <Icon title={full ? '退出全屏' : '全屏'} onClick={() => {
+      <Icon title={t('preview.download')} disabled={!project.source} onClick={download}><Download/></Icon>
+      <Icon title={full ? t('preview.exitFull') : t('preview.full')} onClick={() => {
         if (document.fullscreenElement) void document.exitFullscreen()
         else if (full) setFull(false)
         else if (panel.current?.requestFullscreen) void panel.current.requestFullscreen().catch(() => setFull(true))
@@ -179,6 +180,6 @@ export function Preview() {
     </header>
     <Stage/>
     <Playback loop={loop} speed={speed} toggle={() => setLoop(!loop)} rate={rate}/>
-    {code && <Suspense fallback={<div className="code-head"><View/>加载编辑器…</div>}><Code close={() => showCode(false)}/></Suspense>}
+    {code && <Suspense fallback={<div className="code-head"><View/>{t('editor.loading')}</div>}><Code close={() => showCode(false)}/></Suspense>}
   </section>
 }

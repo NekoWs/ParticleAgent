@@ -1,12 +1,13 @@
+import { t } from './i18n.ts'
 import { createStore, get, set } from 'idb-keyval'
 import { uid, type Project, type RecordUsage } from './types.ts'
 
 const db = createStore('particle-agent', 'workspaces')
 const key = (id: string) => 'project:' + id
 type Stored = Project & { revision?: string }
-type Index = Pick<Project, 'id' | 'title' | 'updated' | 'usage'>
+type Index = Pick<Project, 'id' | 'title' | 'titleKind' | 'updated' | 'usage'>
 const seen = new Map<string, string | undefined>()
-const summary = ({ id, title, updated, usage }: Project): Index => ({ id, title, updated, usage })
+const summary = ({ id, title, titleKind, updated, usage }: Project): Index => ({ id, title, titleKind, updated, usage })
 
 export const listProjects = async () => await get<Index[]>('index', db) ?? []
 export const activeProject = () => get<string>('active', db)
@@ -31,7 +32,7 @@ export function saveProject(project: Project, lateUsage?: RecordUsage) {
       index = (listing.result ?? []).filter((item: Index) => item.id !== id)
       if (!lateUsage && stored && stored.revision !== seen.get(id)) {
         conflict = true
-        const backup = { ...stored, id: uid(), title: stored.title + ' · 其他标签页' }
+        const backup: Project = { ...stored, id: uid(), titleKind:'custom', title: t('project.otherTab', {title: stored.title}) }
         store.put(backup, key(backup.id))
         index.push(summary(backup))
       }

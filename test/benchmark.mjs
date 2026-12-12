@@ -35,7 +35,7 @@ await server.listen()
 const browser = await launch()
 const results = []
 try {
-  const page = await browser.newPage({viewport:{width:1280,height:850}})
+  const page = await browser.newPage({locale:'zh-CN',viewport:{width:1280,height:850}})
   const errors = []
   page.on('pageerror', error => errors.push(error.message.slice(0,120)))
   await page.goto(server.resolvedUrls.local[0])

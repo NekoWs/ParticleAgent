@@ -2,6 +2,16 @@
 
 浏览器内的 ParticleDrawing 特效工作台。用对话修改当前 `.mcfunction`，在同一页面查看 ParticleViewer 实时预览和手动编辑代码。生产环境只需静态文件。
 
+[打开工作台 · Open ParticleAgent](https://nekows.github.io/ParticleAgent/)
+
+## 语言与编辑器
+
+首次访问时，英语浏览器使用 English，其他浏览器使用简体中文。右上角地球按钮可随时切换，选择保存在当前浏览器。切换时沿用 ParticleViewer 的 `mountParticleEditor` 实例，同步更新预览、诊断、提示与技能库。现有代码、聊天原文和模型别名保持不变。
+
+Use the globe menu to switch between English and Simplified Chinese. Your preference is saved in this browser. The workspace keeps your code, selection, undo history, chat and preview in place. Open **Model settings** to connect an OpenAI-compatible API. The static site does not supply an API key.
+
+界面与工具文案在 `src/locales/` 按键保存，词条顺序为简体中文、English。翻译中的参数名须一致。技能指南按原始路径匹配英文文档，示例按文件 ID 匹配英文注释，中文内容来自原始压缩包。`npm test` 核对语言键、插值、指南和示例命令，`npm run test:e2e` 还会验证双语切换、手机布局和内嵌编辑器的撤销行为。
+
 ## 本地运行
 
 使用 Node.js 22.18 或更高版本。
@@ -77,4 +87,4 @@ npm run test:e2e
 
 ## ParticleViewer
 
-使用 [ParticleViewer](https://github.com/NekoWs/ParticleViewer) 的解析器、渲染器、编辑器、时间轴和布局算法。代码抽屉通过 `particle-viewer/src/editor.ts` 的 `mountParticleEditor` 挂载，支持程序化同步内容、诊断和销毁。提交 `a926b55` 的源码依赖打包在 `vendor/particle-viewer-a926b55.tgz`，包含上游 `src`、`package.json`、`LICENSE` 和字体许可，可独立安装。相关许可见 [ParticleViewer](public/particle-viewer-license.txt) 和 [GNU Unifont](public/unifont-license.txt)。更新时从上游指定提交用 `git archive --prefix=package/ --format=tar.gz` 重新归档这些路径，同步依赖文件名和锁文件并重新验证。
+使用 [ParticleViewer](https://github.com/NekoWs/ParticleViewer) 的解析器、渲染器、编辑器、时间轴和布局算法。代码抽屉通过 `particle-viewer/src/editor.ts` 的 `mountParticleEditor` 挂载，支持同步内容、更新语言、读取诊断和销毁。提交 `7f9a806` 的源码依赖打包在 `vendor/particle-viewer-7f9a806.tgz`，包含上游 `src`、`package.json`、`LICENSE` 和字体许可，可独立安装。相关许可见 [ParticleViewer](public/particle-viewer-license.txt) 和 [GNU Unifont](public/unifont-license.txt)。更新时从上游指定提交用 `git archive --prefix=package/ --format=tar.gz` 重新归档这些路径，同步依赖文件名和锁文件并重新验证。

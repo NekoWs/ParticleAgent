@@ -4,7 +4,8 @@ import { pointAssets } from 'particle-viewer/src/assets/point-assets.ts';
 import { CommandIssue } from 'particle-viewer/src/command/input.ts';
 import { parseCommand, type ParsedCommand } from 'particle-viewer/src/command/parse.ts';
 import { locatedDiagnosticText } from 'particle-viewer/src/i18n/diagnostics.ts';
-import { t } from 'particle-viewer/src/i18n/locale.ts';
+import { setLanguage as setViewerLanguage, t } from 'particle-viewer/src/i18n/locale.ts';
+import { isLanguage, language, setLanguage, t as label, translateLabel, type Language } from './i18n.ts';
 import { composePlayback } from 'particle-viewer/src/preview/compose-playback.ts';
 import { createPreview } from 'particle-viewer/src/preview/create-preview.ts';
 import { filmstripTimes } from 'particle-viewer/src/preview/filmstrip.ts';
@@ -17,6 +18,9 @@ import { createVisualReview, reviewProgress } from './visual-review.ts';
 
 type LoadCommand = Extract<ViewerCommand, { type: 'load' }>;
 type PlaybackState = Extract<ViewerEvent, { type: 'state' }>;
+
+setViewerLanguage(language(), false);
+document.title = label('preview.title');
 
 const host = document.getElementById('viewport')!;
 const axes = document.getElementById('axes')!;
@@ -65,10 +69,41 @@ function reply(message: ViewerEvent) {
   if (parent !== window && origin !== 'null') parent.postMessage(message, origin);
 }
 
+// Keep the parser issue around so a language change can reformat it without
+// reloading the simulation or touching camera, playback and validation state.
+const issues = new Map<string, () => string>();
 function diagnostic(error: unknown, source: string) {
-  if (error instanceof CommandIssue) return locatedDiagnosticText(error, source);
-  console.error(error);
-  return locatedDiagnosticText(new CommandIssue('issue.internal', source.length), source);
+  if (!(error instanceof CommandIssue)) console.error(error);
+  const issue = error instanceof CommandIssue ? error : new CommandIssue('issue.internal', source.length);
+  const render = () => locatedDiagnosticText(issue, source);
+  const text = render();
+  issues.set(text, render);
+  return text;
+}
+
+function localizePreview(next: Language) {
+  if (next === language()) return;
+  setLanguage(next, false);
+  setViewerLanguage(next, false);
+  document.title = label('preview.title');
+  if (unavailable) unavailable = t('viewport.unavailable');
+  if (assetError) assetError = t('textures.missing', {name:assets.status.missing.join(', ')});
+  const previous = [...issues];
+  issues.clear();
+  function localize(text?: string) {
+    if (!text) return;
+    for (const [old, render] of previous) {
+      if (text.endsWith(old)) {
+        const translated = render();
+        issues.set(translated, render);
+        return text.slice(0, text.length - old.length) + translated;
+      }
+    }
+    return text.split(' · ').map(translateLabel).join(' · ');
+  }
+  loadError = localize(loadError);
+  runtimeError = localize(runtimeError);
+  frameError = localize(frameError);
 }
 
 async function verify({ id, source }: LoadCommand, command: ParsedCommand | undefined, duration: number, first: Frame, fitMotion: boolean) {
@@ -76,6 +111,7 @@ async function verify({ id, source }: LoadCommand, command: ParsedCommand | unde
   const current = () => activeId === id;
   let checked = 0;
   let count = first.count;
+  let timedOut: boolean | undefined;
   let warning: string | undefined;
   let review: string | undefined;
   try {
@@ -97,6 +133,7 @@ async function verify({ id, source }: LoadCommand, command: ParsedCommand | unde
         const simulation = createPreview(parsed.command, loadPoints);
         const result = await checkTimeline(simulation, current, e => diagnostic(e, source), hint, undefined, first);
         if (!current()) return;
+        timedOut = result.timedOut;
         checked = result.checked;
         count = result.count;
         runtimeError = result.error ?? runtimeError;
@@ -116,12 +153,13 @@ async function verify({ id, source }: LoadCommand, command: ParsedCommand | unde
     if (!current()) return;
     runtimeError = diagnostic(error, source);
   }
-  reply({ type: 'loaded', id, duration, count, checked, error: runtimeError ?? frameError ?? assetError, warning, review });
+  reply({ type: 'loaded', id, duration, count, checked, timedOut, error: runtimeError ?? frameError ?? assetError, warning, review });
 }
 
 function load(request: LoadCommand) {
   const { id, source, reset } = request;
   activeId = id;
+  issues.clear();
   runtimeError = undefined;
   waitingLoad = undefined;
   if (!viewport) {
@@ -156,14 +194,14 @@ function load(request: LoadCommand) {
       try {
         buffer = composePlayback(source, command, next.duration);
       } catch (error) {
-        console.warn('粒子采样 Worker 启动失败，预览将在主线程继续。', error);
+        console.warn(label('preview.worker'), error);
       }
     }
     preview = next;
     activeSource = source;
     hint = () => {
       const candidate = formulaHint(source, formulas);
-      return candidate && '请同时检查缺参调用 ' + candidate;
+      return candidate && label('preview.checkArgs', {call:candidate});
     };
     runtimeError = outputError(first, 0, hint);
     frame = first;
@@ -214,24 +252,24 @@ function captureCanvas(width: number, height: number) {
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext('2d');
-  if (!context) throw new Error('无法建立截图画布。');
+  if (!context) throw new Error(label('capture.canvas'));
   return context;
 }
 
 function captureJpeg(context: CanvasRenderingContext2D) {
   const image = context.canvas.toDataURL('image/jpeg', .88);
-  if (!image.startsWith('data:image/jpeg;')) throw new Error('无法编码 JPEG 截图。');
+  if (!image.startsWith('data:image/jpeg;')) throw new Error(label('capture.jpeg'));
   return image;
 }
 
 function captureTimes(duration: number, frames: number, start = 0, end = duration / TICKS_PER_SECOND) {
   if (!Number.isInteger(frames) || frames < 1 || frames > maxFilmstripFrames) {
-    throw new Error('胶片条帧数须为 1–' + maxFilmstripFrames + ' 的整数。');
+    throw new Error(label('capture.frames', {max:maxFilmstripFrames}));
   }
   const seconds = duration / TICKS_PER_SECOND;
   const epsilon = 4 * Number.EPSILON * Math.max(1, seconds);
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || end > seconds + epsilon) {
-    throw new Error('胶片条时间范围须在 0–' + seconds + ' 秒内，且起点不能晚于终点。');
+    throw new Error(label('capture.range', {seconds}));
   }
   return filmstripTimes(Math.min(start, seconds), Math.min(end, seconds), { mode: 'count', count: frames });
 }
@@ -242,8 +280,8 @@ async function captureTimeline(
 ) {
   const end = performance.now() + (filmstrip ? 32_000 : 8_000);
   const check = () => {
-    if (!current()) throw new Error('预览已更新，时间截图取消。');
-    if (performance.now() >= end) throw new Error('时间截图超时。');
+    if (!current()) throw new Error(label('capture.changed'));
+    if (performance.now() >= end) throw new Error(label('capture.timeout'));
   };
   const view = viewport.captureView(size);
   try {
@@ -301,22 +339,22 @@ async function captureFrame({ id, timeline, frames, start, end }: Extract<Viewer
   const current = () => activeCapture === request && !request.cancelled &&
     documentId === activeId && source === activeSource && !waitingLoad && !loadError;
   try {
-    if (timeline !== undefined && typeof timeline !== 'boolean') throw new Error('截图模式无效。');
-    if (frames === undefined && (start !== undefined || end !== undefined)) throw new Error('指定时间范围时需要提供帧数。');
-    if (!viewport) throw new Error(unavailable || '预览不可用。');
-    if (waitingLoad) throw new Error('当前预览仍在加载。');
+    if (timeline !== undefined && typeof timeline !== 'boolean') throw new Error(label('capture.mode'));
+    if (frames === undefined && (start !== undefined || end !== undefined)) throw new Error(label('capture.countMissing'));
+    if (!viewport) throw new Error(unavailable || label('capture.unavailable'));
+    if (waitingLoad) throw new Error(label('capture.loading'));
     if (loadError) throw new Error(loadError);
     const view = viewport.captureView();
-    if (!(view.width && view.height)) throw new Error('没有可截取的预览画面。');
+    if (!(view.width && view.height)) throw new Error(label('capture.empty'));
     if (timeline || frames !== undefined) {
-      if (!preview || !source.trim()) throw new Error('当前没有可截取的动画。');
+      if (!preview || !source.trim()) throw new Error(label('capture.noMotion'));
       const duration = preview.duration;
       const times = frames === undefined ? reviewProgress.map(fraction => duration * fraction / TICKS_PER_SECOND) :
         captureTimes(duration, frames, start, end);
       const ratio = Math.min(1, (frames === undefined ? 480 : 420) / Math.max(view.width, view.height));
       const size = { width: Math.max(1, Math.round(view.width * ratio)), height: Math.max(1, Math.round(view.height * ratio)) };
       const images = await captureTimeline(viewport, source, current, size, times, frames !== undefined);
-      if (!current()) throw new Error('预览已更新，时间截图取消。');
+      if (!current()) throw new Error(label('capture.changed'));
       if (frames !== undefined) reply({ type: 'capture', id, images, times });
       else reply({ type: 'capture', id, image: images[0] });
       return;
@@ -326,8 +364,8 @@ async function captureFrame({ id, timeline, frames, start, end }: Extract<Viewer
     view.draw(frame, image => context.drawImage(image, 0, 0, context.canvas.width, context.canvas.height));
     reply({ type: 'capture', id, image: captureJpeg(context) });
   } catch (error) {
-    reply({ type: 'capture', id, error: request.cancelled ? '已取消截图。' : error instanceof CommandIssue ? diagnostic(error, source) :
-      error instanceof Error ? error.message : '无法截取预览画面。' });
+    reply({ type: 'capture', id, error: request.cancelled ? label('capture.cancelled') : error instanceof CommandIssue ? diagnostic(error, source) :
+      error instanceof Error ? error.message : label('capture.failure') });
   } finally {
     if (activeCapture === request) activeCapture = undefined;
   }
@@ -337,6 +375,7 @@ function isCommand(data: unknown): data is ViewerCommand {
   if (!data || typeof data !== 'object') return false;
   const message = data as Record<string, unknown>;
   switch (message.type) {
+    case 'language': return isLanguage(message.value);
     case 'load': return Number.isSafeInteger(message.id) && typeof message.source === 'string' &&
       message.source.length <= 1_048_576 && typeof message.reset === 'boolean' &&
       (message.verify === undefined || typeof message.verify === 'boolean');
@@ -359,6 +398,7 @@ window.addEventListener('message', event => {
   if (parent === window || event.source !== parent || event.origin !== origin || !isCommand(event.data)) return;
   const command = event.data;
   switch (command.type) {
+    case 'language': localizePreview(command.value); break;
     case 'load': load(command); break;
     case 'grid': viewport?.setGrid(command.value); break;
     case 'loop': loop = command.value; break;

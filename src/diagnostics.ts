@@ -1,34 +1,37 @@
+import { t } from './i18n.ts'
 // Hints supplement an actual Viewer diagnostic. They never replace parsing or
 // authorize editing beyond the document ranges returned by read.
+export const hasIssueLocation = (issue: string) => /第\s*\d+\s*行|\bline\s+\d+\b/i.test(issue)
+
 export function explainIssue(source: string, issue: string) {
-  const at = issue.match(/第\s*(\d+)\s*行[，, ]+第\s*(\d+)\s*列/)
+  const at = issue.match(/第\s*(\d+)\s*行[，, ]+第\s*(\d+)\s*列|\bline\s+(\d+)[, ]+column\s+(\d+)/i)
   if (!at) return issue
-  const line = source.split('\n')[Number(at[1]) - 1]
+  const line = source.split('\n')[Number(at[1] ?? at[3]) - 1]
   if (!line) return issue
-  const column = Number(at[2]) - 1
+  const column = Number(at[2] ?? at[4]) - 1
   const left = line.slice(Math.max(0, column - 60), column)
   const right = line.slice(column, column + 60)
-  const hint = (text: string) => issue + '。' + text
-  if (issue.includes('“#”')) return hint('移除所有行尾 # 注释，注释放到独立行。')
-  if (/需要 at/.test(issue) && /\bparticle compose\b/.test(left))
-    return hint('compose 与 at 之间只能放一个名称，如 pdraw particle compose my_fx at ~ ~2 ~ { … }。')
+  const hint = (text: string) => t('agent.hintSeparator', { issue, text })
+  if (/[“"']#[”"']/.test(issue)) return hint(t('agent.hintComment'))
+  if (/(?:需要 |\bexpected )["'“]?(?:at)\b/i.test(issue) && /\bparticle compose\b/.test(left))
+    return hint(t('agent.hintAt'))
   if (/radius\s*$/.test(left) && !right.startsWith('('))
-    return hint('radius 参数必须有括号，如 radius (2)。')
-  if (/^\s*life\b/.test(right) && source.includes('particle compose') && issue.includes('多余'))
-    return hint('life 需要在最后一个右花括号之前，如 … } } life 100; }。')
+    return hint(t('agent.hintRadius'))
+  if (/^\s*life\b/.test(right) && source.includes('particle compose') && /多余|\b(?:trailing|extra|unexpected)\b/i.test(issue))
+    return hint(t('agent.hintTrailingLife'))
   if (/^\s*life\b/.test(right) && source.includes('particle compose'))
-    return hint('每条 compose 仅在最外层末尾写一次 life 刻数。移除 repeat、draw 和 look 内所有 life。')
+    return hint(t('agent.hintNestedLife'))
   if (/\bdraw\s*$/.test(left) && /^\s*points?\b/.test(right))
-    return hint('散点用 draw curve vec3(x,y,z) render points samples N，单点 N=1。')
+    return hint(t('agent.hintPoint'))
   if (/\bsize\s*$/.test(left))
-    return hint('compose 的 size 后直接接静态正数，动态尺寸用 scale = 表达式。')
+    return hint(t('agent.hintSize'))
   if (/^\s*(style|glow|texture)\b/.test(right) && /render/.test(left))
-    return hint('外观写进 look，例如 render points samples 64 { look { style soft_dot; glow additive; } }。')
-  if (/需要 look/.test(issue))
-    return hint('draw 尾块只能放 look { … }，把 let 移到 draw 前面。')
+    return hint(t('agent.hintAppearance'))
+  if (/(?:需要 |\bexpected )["'“]?look\b/i.test(issue))
+    return hint(t('agent.hintDrawTail'))
   if (/\bif\b/.test(left + right))
-    return hint('条件表达式用 条件 ? 值1 : 值2。')
-  return issue + '（附近 ' + left.slice(-22) + '▸' + right.slice(0, 22) + '）'
+    return hint(t('agent.hintCondition'))
+  return t('agent.hintNearby', { issue, left: left.slice(-22), right: right.slice(0, 22) })
 }
 
 // Only normalize unambiguous packaging mistakes on new files. Diffs and

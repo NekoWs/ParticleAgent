@@ -1,3 +1,4 @@
+import { t, type MessageKey } from '../src/i18n.ts'
 import type { IncomingMessage } from 'node:http'
 import type { Connect, Plugin } from 'vite'
 import { once } from 'node:events'
@@ -20,18 +21,20 @@ export function providerMiddleware(env: Record<string, string>): Connect.NextHan
     if (!req.url?.startsWith('/__local/')) return next()
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Content-Type', 'application/json')
+    const locale = req.headers['x-particleagent-language'] === 'en' ? 'en' : 'zh-CN'
+    const localText = (key: MessageKey) => t(key, {}, locale)
     function fail(status: number, message: string) {
       if (!res.headersSent) res.statusCode = status
       res.end(JSON.stringify({ error: { message } }))
     }
-    if (!isLocal(req)) return fail(403, '仅限本机工作台访问')
+    if (!isLocal(req)) return fail(403, localText('local.only'))
     const route = req.method + ' ' + req.url
     if (route === 'GET /__local/profile') {
       res.end(JSON.stringify({ available: !!base, model: base ? model ?? '' : '' }))
       return
     }
     const chat = route === 'POST /__local/v1/chat/completions'
-    if (!base || (!chat && route !== 'GET /__local/v1/models')) return fail(404, '未配置本机连接')
+    if (!base || (!chat && route !== 'GET /__local/v1/models')) return fail(404, localText('local.notConfigured'))
     const controller = new AbortController()
     res.once('close', () => controller.abort())
     try {
@@ -43,7 +46,7 @@ export function providerMiddleware(env: Record<string, string>): Connect.NextHan
       if (chat) {
         for await (const chunk of req) {
           size += chunk.length
-          if (size > 20 * 1024 * 1024) return fail(413, '输入超过 20 MB')
+          if (size > 20 * 1024 * 1024) return fail(413, localText('local.tooLarge'))
           chunks.push(chunk)
         }
       }
@@ -59,7 +62,7 @@ export function providerMiddleware(env: Record<string, string>): Connect.NextHan
       res.statusCode = upstream.status
       if (!upstream.ok) {
         const text = (await upstream.text()).slice(0, 2048)
-        res.end(key ? text.replaceAll(key, '[已隐藏]') : text)
+        res.end(key ? text.replaceAll(key, localText('api.hidden')) : text)
         return
       }
       if (upstream.body) {
@@ -70,7 +73,7 @@ export function providerMiddleware(env: Record<string, string>): Connect.NextHan
       res.end()
     } catch {
       if (res.headersSent) res.destroy()
-      else if (!controller.signal.aborted) fail(502, '无法连接本机配置的 API，请检查服务和地址')
+      else if (!controller.signal.aborted) fail(502, localText('local.unavailable'))
     }
   }
 }
