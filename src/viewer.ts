@@ -12,7 +12,10 @@ import { filmstripTimes } from 'particle-viewer/src/preview/filmstrip.ts';
 import { EMPTY_FRAME, TICKS_PER_SECOND, type Frame, type Preview } from 'particle-viewer/src/preview/model.ts';
 import { Viewport } from 'particle-viewer/src/preview/viewport.ts';
 import { Timeline } from 'particle-viewer/src/ui/timeline.ts';
-import { maxFilmstripFrames, type ViewerCommand, type ViewerEvent } from './viewer-protocol.ts';
+import { captureSharePng } from 'particle-viewer/src/ui/share-image.ts';
+import { isShareCamera } from 'particle-viewer/src/ui/share-payload.ts';
+import { validOutputSize, type OutputSize } from 'particle-viewer/src/ui/output-size.ts';
+import { maxFilmstripFrames, maxSourceLength, type ViewerCommand, type ViewerEvent } from './viewer-protocol.ts';
 import { checkTimeline, emptyOutputWarning, formulaHint, outputError, yieldToBrowser } from './validation.ts';
 import { createVisualReview, reviewProgress } from './visual-review.ts';
 
@@ -176,14 +179,14 @@ function load(request: LoadCommand) {
     // Commit the new model only after its initial frame has evaluated successfully.
     const cameraChanged = next?.camera && JSON.stringify(next.camera) !== JSON.stringify(preview?.camera);
     const fitMotion = (reset || !preview) && (command?.kind === 'emitter' || first.count < 2);
-    if (hasCamera && ((!reset && preview && !cameraChanged) || !next)) {
+    if (!request.camera && hasCamera && ((!reset && preview && !cameraChanged) || !next)) {
       viewport.setPreview(next, false, first, viewport.cameraPose());
     } else {
       viewport.setPreview(next, true, first);
-      if (next?.camera) {
-        // Fit the ground grid to the scene before restoring its explicit camera shot.
+      if (next && (request.camera || next.camera)) {
+        // Fit the grid first. A shared pose takes precedence over the scripted shot.
         viewport.fit(true, first);
-        viewport.setPreview(next, true, first);
+        viewport.setPreview(next, true, first, request.camera);
       } else if (hasCamera && next) viewport.fit(true, first);
     }
     hasCamera ||= Boolean(next);
@@ -209,7 +212,10 @@ function load(request: LoadCommand) {
     seekPending = false;
     loadError = frameError = undefined;
     player.replace(next?.duration ?? 0, true);
-    player.replay();
+    if (request.tick !== undefined) {
+      player.seek(request.tick);
+      seekPending = player.frame !== 0;
+    } else player.replay();
     assets.setActive(next?.textures ?? []);
     if (next?.reloadTextures) assets.reload();
     viewport.setFrame(frame);
@@ -371,14 +377,38 @@ async function captureFrame({ id, timeline, frames, start, end }: Extract<Viewer
   }
 }
 
+function shareable() {
+  return Boolean(viewport && preview && !waitingLoad && !seekPending && !loadError && !frameError &&
+    !runtimeError && !assetError && assets.status.state !== 'loading');
+}
+
+async function shareFrame({ id, version, size, visualCode }: Extract<ViewerCommand, { type: 'share' }>) {
+  if (version !== activeId || !viewport || !shareable()) {
+    reply({ type: 'share', id, error: t('share.imageUnavailable') });
+    return;
+  }
+  try {
+    const state = { source: activeSource, camera: viewport.cameraPose(), tick: displayedTick };
+    const image = await captureSharePng({ viewport, frame }, state, size, visualCode);
+    if (image) reply({ type: 'share', id, image });
+    else reply({ type: 'share', id, error: t('outputSize.unsupported') });
+  } catch {
+    reply({ type: 'share', id, error: t('share.imageError') });
+  }
+}
+
 function isCommand(data: unknown): data is ViewerCommand {
   if (!data || typeof data !== 'object') return false;
   const message = data as Record<string, unknown>;
   switch (message.type) {
     case 'language': return isLanguage(message.value);
     case 'load': return Number.isSafeInteger(message.id) && typeof message.source === 'string' &&
-      message.source.length <= 1_048_576 && typeof message.reset === 'boolean' &&
+      message.source.length <= maxSourceLength && typeof message.reset === 'boolean' &&
+      (message.camera === undefined || isShareCamera(message.camera)) &&
+      (message.tick === undefined || (typeof message.tick === 'number' && Number.isFinite(message.tick) && message.tick >= 0)) &&
       (message.verify === undefined || typeof message.verify === 'boolean');
+    case 'share': return Number.isSafeInteger(message.id) && Number.isSafeInteger(message.version) &&
+      typeof message.visualCode === 'boolean' && !!message.size && validOutputSize(message.size as OutputSize);
     case 'grid':
     case 'loop': return typeof message.value === 'boolean';
     case 'play':
@@ -414,6 +444,7 @@ window.addEventListener('message', event => {
     case 'speed': speed = command.value; break;
     case 'fit': cameraInput++; viewport?.fit(false); break;
     case 'reset': cameraInput++; viewport?.fit(true); break;
+    case 'share': void shareFrame(command); break;
     case 'capture': void captureFrame(command); break;
     case 'cancelCapture':
       if (activeCapture?.id === command.id) activeCapture.cancelled = true;
@@ -432,12 +463,12 @@ function report(time: number) {
   if (parent === window || time - lastReport < 1000 / 15) return;
   const state: PlaybackState = {
     type: 'state', id: activeId, tick: displayedTick, duration: player.duration, count: frame.count,
-    playing: player.playing, fps, mode: viewport?.mode ?? '',
+    playing: player.playing, fps, mode: viewport?.mode ?? '', shareable: shareable(),
     error: unavailable ?? loadError ?? runtimeError ?? frameError ?? assetError,
   };
   if (lastState && state.id === lastState.id && state.tick === lastState.tick && state.duration === lastState.duration &&
       state.count === lastState.count && state.playing === lastState.playing && state.fps === lastState.fps &&
-      state.mode === lastState.mode && state.error === lastState.error) return;
+      state.mode === lastState.mode && state.error === lastState.error && state.shareable === lastState.shareable) return;
   lastReport = time;
   lastState = state;
   reply(state);

@@ -1,8 +1,9 @@
 import { projectTitle, t, translateLabel } from './i18n.ts'
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Clock3, CodeXml, Copy, FileText, MessageSquare, Plus, RotateCcw, Search, Upload } from 'lucide-react'
+import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Clock3, CodeXml, Copy, FileText, MessageSquare, Plus, RotateCcw, Search } from 'lucide-react'
 import { loadSkill, skillVersion, type SkillFile } from './skill.ts'
-import { change, copy, currentProject, flash, open, replaceSource, switchProject, useWorkspace, type Modal } from './workspace.ts'
+import { change, copy, open, replaceSource, switchProject, useWorkspace, type Modal } from './workspace.ts'
+import { ImportFile, ShareDialog } from './Share.tsx'
 import { cacheSummary, message, modelLabel, type RecordUsage } from './types.ts'
 import { Icon, ModalActive, ModalFrame, number, timestamp } from './ui.tsx'
 import { ModelSettings } from './Settings.tsx'
@@ -107,15 +108,7 @@ function ProjectDialog() {
   return <ModalFrame title={t('dialogs.workspace')}>
     <div className="modal-scroll settings">
       <label>{t('dialogs.name')}<input value={title} maxLength={80} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') rename() }}/></label>
-      <label className="button import"><Upload/>{t('dialogs.importSource')}<input hidden type="file" accept=".mcfunction,.txt" onChange={async e => {
-        const file = e.target.files?.[0]
-        if (!file) return
-        if (file.size > 1_048_576) return flash(t('dialogs.fileSize'))
-        try {
-          const source = await file.text()
-          if (currentProject().id === project.id) replaceSource(source, t('dialogs.imported', { name: file.name }))
-        } catch (e) { flash(message(e)) }
-      }}/></label>
+      <ImportFile/>
       <button className="button" onClick={() => open('versions')}><Clock3/>{t('dialogs.versions')}<ChevronRight/></button>
     </div><footer><button className="button primary" onClick={rename} disabled={!title.trim()}><Check/>{t('dialogs.saveName')}</button></footer>
   </ModalFrame>
@@ -142,6 +135,7 @@ function DialogContent({ modal }: { modal: Modal }) {
     case 'settings': return <ModelSettings/>
     case 'usage': return <Usage/>
     case 'project': return <ProjectDialog/>
+    case 'share': return <ShareDialog/>
     case 'skills': return <Skills/>
     case 'versions': return <History versions/>
     case 'history': return <History versions={false}/>

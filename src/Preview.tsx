@@ -1,9 +1,10 @@
 import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Box, Check, ChevronDown, CodeXml, Crosshair, Download, Grid2x2, Maximize, Minimize, Pause, Play, Repeat2, RotateCcw, Scan, StepBack, StepForward, View } from 'lucide-react'
+import { Box, Check, ChevronDown, CodeXml, Crosshair, Download, Grid2x2, Maximize, Minimize, Pause, Play, Repeat2, RotateCcw, Scan, Share2, StepBack, StepForward, View } from 'lucide-react'
 import { t } from './i18n.ts'
 import { viewer } from './bridge.ts'
 import { Icon, number } from './ui.tsx'
-import { change, download, send as sendPrompt, useWorkspace } from './workspace.ts'
+import { change, download, importProjectFile, open, send as sendPrompt, useWorkspace } from './workspace.ts'
+import { clipboardShareImage } from 'particle-viewer/src/ui/share-clipboard.ts'
 import { timecode } from 'particle-viewer/src/ui/timeline.ts'
 import { useExitPresence } from './presence.ts'
 
@@ -13,11 +14,45 @@ function readPrefs() {
   try { return JSON.parse(localStorage.getItem('pa.playback') || '{}') } catch { return {} }
 }
 
+// The canvas has its own document. In the parent, leave chat attachments and text pastes alone.
+function listenForImages(doc: Document) {
+  function accepts(event: Event) {
+    const dialog = document.querySelector('dialog[open]')
+    if (dialog) return !!dialog.querySelector('.share-panel')
+    return doc !== document || event.target === document.body || event.target === document ||
+      (event.target instanceof Element && !!event.target.closest('.preview'))
+  }
+  function paste(event: ClipboardEvent) {
+    if (!event.clipboardData || !accepts(event)) return
+    const file = clipboardShareImage(event.clipboardData)
+    if (!file) return
+    event.preventDefault()
+    event.stopPropagation()
+    void importProjectFile(file, true)
+  }
+  function drag(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes('Files') || !accepts(event)) return
+    event.preventDefault()
+    if (event.type !== 'drop') return
+    event.stopPropagation()
+    const files = event.dataTransfer.files
+    void importProjectFile(files.length === 1 ? files[0] : undefined, true)
+  }
+  const controller = new AbortController()
+  const options = { capture: true, signal: controller.signal }
+  doc.addEventListener('paste', paste, options)
+  doc.addEventListener('dragover', drag, options)
+  doc.addEventListener('drop', drag, options)
+  return () => controller.abort()
+}
+
 const Stage = memo(function Stage() {
   const state = useSyncExternalStore(viewer.subscribe, viewer.snapshot)
   const { project, stream } = useWorkspace()
+  useEffect(() => listenForImages(document), [])
   return <div className="stage">
-    <iframe ref={viewer.attach} src="./viewer.html" title="ParticleViewer" allow="fullscreen" />
+    <iframe ref={viewer.attach} src="./viewer.html" title="ParticleViewer" allow="fullscreen"
+      onLoad={event => listenForImages(event.currentTarget.contentDocument!)}/>
     <div className="hud">
       <span className="tag"><span className="dot"/>{state.mode === 'cpu' ? t('preview.cpu') : t('preview.perspective')}</span>
       <span>{state.count === 1 ? t('preview.one') : t('preview.count', {count:number(state.count)})}</span>
@@ -170,6 +205,7 @@ export function Preview() {
       <Icon title={t('preview.fit')} onClick={() => send({ type: 'fit' })}><Scan/></Icon>
       <Icon className="reset-camera" title={t('preview.reset')} onClick={() => send({ type: 'reset' })}><Crosshair/></Icon>
       <span className="divider"/>
+      <Icon title={t('preview.share')} onClick={() => open('share')}><Share2/></Icon>
       <Icon title={t('preview.download')} disabled={!project.source} onClick={download}><Download/></Icon>
       <Icon title={full ? t('preview.exitFull') : t('preview.full')} onClick={() => {
         if (document.fullscreenElement) void document.exitFullscreen()

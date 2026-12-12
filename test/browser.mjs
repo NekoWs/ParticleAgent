@@ -4,6 +4,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { launch } from './launch.mjs'
 import { verifyLanguages } from './language.mjs'
+import { verifySharing } from './share.mjs'
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port)))
 const assets = new Set((await readdir('dist', { recursive: true })).map(path => path.replaceAll('\\', '/')))
@@ -441,6 +442,7 @@ try {
   assert.deepEqual(errors, [])
   await context.close()
   await verifyLanguages(browser,start)
+  await verifySharing(browser,start)
   assert.deepEqual(missing, [])
   console.log('Verified persistence, concurrent tab index, mobile and subdirectory assets')
 } finally {

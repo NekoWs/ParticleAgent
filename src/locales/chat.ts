@@ -127,7 +127,7 @@ export const chat = {
   'dialogs.listJoiner': ["、", ", "],
   'dialogs.workspace': ["工作区", "Workspace"],
   'dialogs.name': ["名称", "Name"],
-  'dialogs.importSource': ["导入 .mcfunction", "Import .mcfunction"],
+  'dialogs.importSource': ["导入代码或分享图", "Import code or share image"],
   'dialogs.fileSize': ["文件过大，请选择 1 MB 以内的代码", "Choose a code file up to 1 MB"],
   'dialogs.imported': ["导入 {name}", "Imported {name}"],
   'dialogs.versions': ["版本记录", "Version history"],

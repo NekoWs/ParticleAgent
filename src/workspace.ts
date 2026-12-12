@@ -3,6 +3,10 @@ import { activate, activeProject, listProjects, readProject, saveProject } from 
 import { useSyncExternalStore } from 'react'
 import { runAgent } from './agent.ts'
 import { viewer } from './bridge.ts'
+import { maxSourceLength, type SharedView } from './viewer-protocol.ts'
+import { isImageFile } from 'particle-viewer/src/ui/share-clipboard.ts'
+import { readShareImage } from 'particle-viewer/src/ui/share-image.ts'
+import { t as viewerText } from 'particle-viewer/src/i18n/locale.ts'
 import { defaultModel, restoreSettings, message, uid, version, type Entry, type Project, type Settings, type RecordUsage } from './types.ts'
 import orbit from './orbit.mcfunction?raw'
 
@@ -10,7 +14,7 @@ export const localURL = location.origin + '/__local/v1'
 export let localModel: string | undefined
 const configKey = 'pa.settings'
 type Index = Pick<Project, 'id' | 'title' | 'titleKind' | 'updated'> & { usage: RecordUsage[] }
-export type Modal = 'settings' | 'history' | 'versions' | 'skills' | 'usage' | 'project'
+export type Modal = 'settings' | 'history' | 'versions' | 'skills' | 'usage' | 'project' | 'share'
 // An empty reasoning string marks a pending model response. Tool phases omit it.
 export type Stream = { text: string; action: string; code: string; reasoning?: string }
 
@@ -40,6 +44,7 @@ type AppState = {
   settings: Settings
   stream?: Stream
   modal?: Modal
+  importError?: string
   toast?: string
   saving?: boolean
   failure?: boolean
@@ -64,8 +69,10 @@ export function flash(toast: string) {
   clearTimeout(flashTimer)
   flashTimer = window.setTimeout(() => update({ toast: undefined }), 3000)
 }
+let importNumber = 0
 export function open(modal?: Modal) {
-  update({ modal })
+  importNumber++
+  update({ modal, importError: undefined })
   if (modal === 'history' || modal === 'usage') {
     void listProjects().then(projects => update({ projects })).catch(() => update({ failure: true }))
   }
@@ -139,14 +146,40 @@ export function edit(source: string) {
   snapshotTimer = window.setTimeout(() => checkpoint(t('project.manual')), 1600)
 }
 
-export function replaceSource(source: string, title: string) {
+export async function importProjectFile(file: File | undefined, imageOnly = false) {
+  const request = ++importNumber
+  const start = revision
+  const current = () => request === importNumber && start === revision
+  const fail = (error: string) => {
+    if (!current()) return
+    if (state.modal) update({ importError: error })
+    else flash(error)
+  }
+  update({ importError: undefined })
+  if (!file) return fail(viewerText('editor.dropMultiple'))
+  const image = isImageFile(file)
+  if (!image && (imageOnly || !/\.(mcfunction|txt)$/i.test(file.name))) return fail(viewerText('editor.imageOpenError'))
+  if (!image && file.size > 1_048_576) return fail(t('dialogs.fileSize'))
+  try {
+    const result = image ? await readShareImage(file) : { source: await file.text() }
+    if (!current()) return
+    if (!result || (image && !result.source.trim())) return fail(viewerText('editor.imageOpenError'))
+    if (result.source.length > maxSourceLength) return fail(t('agent.codeTooLong'))
+    replaceSource(result.source, t('dialogs.imported', { name: file.name }), result)
+    if (image) flash(viewerText('editor.imageOpened'))
+  } catch (error) {
+    fail(image ? viewerText('editor.imageOpenError') : message(error))
+  }
+}
+
+export function replaceSource(source: string, title: string, view?: SharedView) {
   if (run) stop()
   clearTimeout(editTimer)
   editTimer = 0
   checkpoint(t('project.manual'))
   change({ source })
   checkpoint(title)
-  viewer.show(source, true)
+  viewer.show(source, true, view)
   open()
 }
 

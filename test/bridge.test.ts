@@ -49,6 +49,19 @@ test('a verification queued before iframe readiness retains its flag and cannot 
     const incomplete = bridge.filmstrip({frames:2}, 'new')
     receive({type:'capture',id:8,images:['data:image/jpeg;base64,ok'],times:[0]})
     await assert.rejects(incomplete, /不完整/)
+    const view = { camera: [1,2,3,0,0,0,38] as const, tick: 0 }
+    bridge.show('shared', true, view)
+    assert.deepEqual(sent.at(-1), {type:'load', source:'shared', id:9, reset:true, ...view})
+    assert.equal(bridge.shareVersion('shared'), undefined)
+    receive({type:'state', id:9, tick:0, duration:10, count:2, fps:60, mode:'cpu', playing:false, shareable:true})
+    assert.equal(bridge.shareVersion('shared'), 9)
+    assert.equal(bridge.shareVersion('unsaved edit'), undefined)
+    const size = { width:960, height:540 }
+    const sharing = bridge.share(9, size, true, new AbortController().signal)
+    assert.deepEqual(sent.at(-1), {type:'share', id:10, version:9, size, visualCode:true})
+    bridge.show('newer')
+    receive({type:'share', id:10, image:{...size, blob:new Blob(), omittedVisualCode:false}})
+    await assert.rejects(sharing, /截图已丢弃/)
   } finally {
     bridge.attach(null)
     Reflect.deleteProperty(globalThis, 'window')

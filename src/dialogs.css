@@ -74,7 +74,20 @@ dialog select { appearance: none; padding-right: 30px; text-overflow: ellipsis; 
 }
 .hint { font-size: 12px; color: var(--muted); line-height: 1.65; }
 .settings .problem { overflow-wrap: anywhere; font-size: 13px; }
-.settings .import { cursor: pointer; }
+.share-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 13px; }
+.share-panel .output-size-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.share-panel .output-size-legend { display: none; }
+.share-panel .output-size-fields:has([data-custom-output][hidden]) { grid-template-columns: minmax(0, 1fr); }
+.share-panel label:not([hidden]) { display: flex; flex-direction: column; gap: 6px; color: #cdd1dc; }
+.share-panel select { appearance: auto; padding-right: 6px; }
+.share-panel .output-size-error { grid-column: 1 / -1; color: #ffa9a9; }
+.share-panel label.share-border { flex-direction: row; align-items: center; cursor: pointer; }
+.share-border input { accent-color: var(--accent); margin: 0 3px 0 0; }
+.share-panel img { width: 100%; max-height: min(35dvh, 320px); object-fit: contain; background: var(--page); border-radius: 8px; }
+.share-panel:has([data-custom-output]:not([hidden])) img { max-height: clamp(120px, 100dvh - 590px, 320px); }
+.share-panel small { text-align: center; font-variant-numeric: tabular-nums; }
+.share-actions { display: flex; flex-wrap: wrap; gap: 8px; position: sticky; bottom: 0; background: var(--surface); box-shadow: 0 0 0 8px var(--surface); }
+.share-actions button { flex: 1 0 auto; }
 .usage .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .metrics div { border-radius: 8px; padding: 12px 14px; border: 1px solid #30343f; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .metrics strong { font: 18px var(--mono); color: var(--text); }

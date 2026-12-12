@@ -5,7 +5,7 @@ import { loadSkill, lookupToolHint } from './skill.ts'
 import { message, type Entry } from './types.ts'
 import { explainIssue, hasIssueLocation, unwrapDocument } from './diagnostics.ts'
 import { patch, readPage, type ReadRange } from './patch.ts'
-import { defaultFilmstripFrames, maxFilmstripFrames, type Filmstrip, type FilmstripOptions } from './viewer-protocol.ts'
+import { defaultFilmstripFrames, maxFilmstripFrames, maxSourceLength, type Filmstrip, type FilmstripOptions } from './viewer-protocol.ts'
 import { CycleGuard, mergeEdits } from './tool-plan.ts'
 import { WorkContext } from './context.ts'
 import { designBrief, syntaxBrief } from './design.ts'
@@ -192,7 +192,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
         if (name === 'write' && source.trim()) throw new Error(t('agent.writeNeedsEmpty'))
         const code = name === 'validate' ? source : name === 'write'
           ? unwrapDocument(callArg(args.code)) : patch(source, args.changes, permitted)
-        if (code.length > 1_048_576) throw new Error(t('agent.codeTooLong'))
+        if (code.length > maxSourceLength) throw new Error(t('agent.codeTooLong'))
         if (writing) {
           if (failedDrafts.includes(code)) throw new Error(t('agent.failedDraft'))
           wrote = true

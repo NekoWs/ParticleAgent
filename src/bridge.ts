@@ -1,9 +1,10 @@
 import { language, t } from './i18n.ts'
-import type { Filmstrip, FilmstripOptions, ViewerCommand, ViewerEvent } from './viewer-protocol.ts'
+import type { Filmstrip, FilmstripOptions, SharedView, ViewerCommand, ViewerEvent } from './viewer-protocol.ts'
+import type { OutputSize } from 'particle-viewer/src/ui/output-size.ts'
 
 export type FrameState = Extract<ViewerEvent, { type: 'state' }>
 type Receipt = Extract<ViewerEvent, { type: 'loaded' }>
-type Reply = Receipt | Extract<ViewerEvent, { type: 'capture' }>
+type Reply = Receipt | Extract<ViewerEvent, { type: 'capture' | 'share' }>
 const initial: FrameState = { type: 'state', id: 0, playing: false, tick: 0, duration: 0, fps: 0, count: 0, mode: '' }
 
 export class ViewerBridge {
@@ -41,7 +42,7 @@ export class ViewerBridge {
       this.state = data
       if (data.error) this.failure = data.error
       for (const fn of this.listeners) fn()
-    } else if (data.type === 'loaded' || data.type === 'capture') {
+    } else if (data.type === 'loaded' || data.type === 'capture' || data.type === 'share') {
       if (data.type === 'loaded' && data.id === this.active.id) this.failure = data.error
       this.queue.get(data.id)?.(data)
     }
@@ -58,8 +59,26 @@ export class ViewerBridge {
     if (this.connected) this.frame?.contentWindow?.postMessage(command, location.origin)
   }
 
-  show(source: string, reset = false) {
-    this.send({ type: 'load', source, reset, id: ++this.sequence })
+  show(source: string, reset = false, view?: SharedView) {
+    this.send({ type: 'load', source, reset, id: ++this.sequence, camera: view?.camera, tick: view?.tick })
+  }
+
+  shareVersion(source: string) {
+    if (this.connected && source === this.active.source && this.state.id === this.active.id && this.state.shareable)
+      return this.active.id
+  }
+
+  get aspect() {
+    return this.frame?.clientHeight ? this.frame.clientWidth / this.frame.clientHeight : 1
+  }
+
+  async share(version: number, size: OutputSize, visualCode: boolean, signal: AbortSignal) {
+    if (version !== this.active.id) throw new Error(t('capture.stale'))
+    const result = await this.request({ type: 'share', id: ++this.sequence, version, size, visualCode }, signal)
+    signal.throwIfAborted()
+    if (version !== this.active.id) throw new Error(t('capture.stale'))
+    if (result?.type !== 'share' || !result.image) throw new Error(result?.error || t('capture.noImage'))
+    return result.image
   }
 
   private request(command: ViewerCommand & {id: number}, signal?: AbortSignal) {

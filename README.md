@@ -38,6 +38,8 @@ npm run dev
 - 每轮模型请求开始时即可点击「展开思维链」。工具调用结束后，下一轮会沿用展开状态并单独显示新内容。服务通过 `reasoning_content` 或 `reasoning` 流式返回文本时，限高的内容区会跟随最新内容滚动，上翻暂停跟随，滚回底部恢复。顶部可随时收起。服务未提供思考文本时，历史对话不保留空面板。思考文本只在本机保存，不作为历史消息发回模型。
 - 每轮操作默认只显示一行当前或最后的动作。点击这一行可展开本轮全部操作，单项详情也能独立收起。对话标题栏的「展开全部操作」和「收起全部操作」可批量切换，浏览器会保存这个偏好。模型回复、思维链和提交状态独立显示。
 - 「代码」会在预览下方打开 ParticleViewer 的 CodeMirror 编辑器。支持补全、撤销和 Alt + Shift + F 格式化。工作区菜单可以导入本地文件，下载按钮将可解析命令整理成每行一条的 `.mcfunction`。
+- 点击预览工具栏的「分享图」可预览、复制或保存 PNG。图片包含完整源码、相机和播放时刻，发送前请检查源码及注释。可自定义分辨率，也可勾选抗压缩视觉码边框。若边框容量不足，仍可用 PNG 原图导入。
+- 「分享图」和工作区菜单均可导入 ParticleViewer 或 ParticleAgent 生成的分享图，也可以拖到预览区或在预览区粘贴。导入会保存旧代码版本，并在图片记录的时刻暂停。聊天框中粘贴的图片仍作为参考图。图片解码在本地完成。
 - 「技能库」支持全文检索和载入示例。内置 [Design-Particle-VFX v5.2](assets/Design-Particle-VFX-v5.2.zip) 是基于原附件的 ParticleAgent 修订版，含 59 个示例、8 篇文档和 6 张预览。中文原文随压缩包提供，英文文档和注释由工作台按语言加载。依据 [ParticleDrawing 1.0.36-ALPHA](https://github.com/NekoWs/ParticleDrawing/releases/tag/v1.0.36-ALPHA) 与内置 ParticleViewer 更新采样、公式、材质及验证说明。可搜索「极光丝带」查看 `bezier`、`max_gap`、`hsv` 和动态 `scale` 的完整用法。Agent 按需查找相关片段，每次最多 2,000 字符。创作时根据题材从 Skill 提炼构图、材质和运动建议。用户明确指定的质感、维度、颜色和简洁程度优先。
 - 对话、参考图、草稿、代码版本和用量保存到 IndexedDB。配置和布局保存在 localStorage。点击「已保存」查看历史版本。清除站点数据会清除这些内容，重要作品请下载保留。
 - 每次代码修改先保存为本地草稿。ParticleViewer 检查解析、资源加载和从 0 到结尾的每个整数 tick。校验使用独立模拟，允许淡入、淡出和延迟出场。遇到 NaN、无穷值或浮点溢出会将时刻、图层和字段返回模型。模拟限时 20 秒，预览响应限时 30 秒。只有通过校验且文档版本仍一致才会显示「已提交修改」。校验不保证画面符合设计，也不覆盖所有小数时刻或游戏端表现。
@@ -87,4 +89,4 @@ npm run test:e2e
 
 ## ParticleViewer
 
-使用 [ParticleViewer](https://github.com/NekoWs/ParticleViewer) 的解析器、渲染器、编辑器、时间轴和布局算法。代码抽屉通过 `particle-viewer/src/editor.ts` 的 `mountParticleEditor` 挂载，支持同步内容、更新语言、读取诊断和销毁。提交 `7f9a806` 的源码依赖打包在 `vendor/particle-viewer-7f9a806.tgz`，包含上游 `src`、`package.json`、`LICENSE` 和字体许可，可独立安装。相关许可见 [ParticleViewer](public/particle-viewer-license.txt) 和 [GNU Unifont](public/unifont-license.txt)。更新时从上游指定提交用 `git archive --prefix=package/ --format=tar.gz` 重新归档这些路径，同步依赖文件名和锁文件并重新验证。
+使用 [ParticleViewer](https://github.com/NekoWs/ParticleViewer) 的解析器、渲染器、编辑器、时间轴和布局算法。代码抽屉通过 `particle-viewer/src/editor.ts` 的 `mountParticleEditor` 挂载，支持同步内容、更新语言、读取诊断和销毁。提交 `0feeff7` 的源码依赖打包在 `vendor/particle-viewer-0feeff7.tgz`，包含上游 `src`、`package.json`、`LICENSE` 和字体许可，可独立安装。相关许可见 [ParticleViewer](public/particle-viewer-license.txt) 和 [GNU Unifont](public/unifont-license.txt)。更新时从上游指定提交用 `git archive --prefix=package/ --format=tar.gz` 重新归档这些路径，同步依赖文件名和锁文件并重新验证。
