@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type ComponentProps } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useRef, type ReactNode, type ComponentProps } from 'react'
 import { X } from 'lucide-react'
 import { open } from './workspace.ts'
 
@@ -6,13 +6,23 @@ export function Icon({ title, children, className = '', ...props }: ComponentPro
   return <button type="button" className={'icon-btn ' + className} title={title} aria-label={title} {...props}>{children}</button>
 }
 
+export const ModalActive = createContext(true)
+
 export function ModalFrame({ title, children, wide }: { title: ReactNode; children: ReactNode; wide?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { dialog.current?.showModal() }, [])
-  return <dialog ref={dialog} className={wide ? 'wide' : ''} aria-labelledby="dialog-title" onCancel={() => open()}
-    onClick={e => { if (e.target === dialog.current) open() }}>
+  const titleId = useId()
+  const active = useContext(ModalActive)
+  useLayoutEffect(() => {
+    if (!active) return
+    const element = dialog.current!
+    element.showModal()
+    return () => element.close()
+  }, [active])
+  return <dialog ref={dialog} className={wide ? 'wide' : undefined} aria-labelledby={titleId} inert={!active}
+    onCancel={e => { e.preventDefault(); if (active) open() }}
+    onClick={e => { if (active && e.target === dialog.current) open() }}>
     <div className="modal-inner">
-      <div className="modal-head"><h2 id="dialog-title">{title}</h2><Icon title="关闭" onClick={() => open()}><X /></Icon></div>
+      <div className="modal-head"><h2 id={titleId}>{title}</h2><Icon title="关闭" onClick={() => open()}><X /></Icon></div>
       {children}
     </div>
   </dialog>

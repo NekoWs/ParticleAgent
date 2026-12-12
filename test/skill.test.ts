@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { strFromU8, unzipSync } from "fflate"
-import { loadSkill, lookupSkill, parseSkill } from "../src/skill.ts"
+import { formulaHelp } from "../src/formula-help.ts"
+import { loadSkill, lookupSkill, lookupToolHint, parseSkill } from "../src/skill.ts"
 
 const asset = readFileSync(new URL("../assets/Design-Particle-VFX-v5.1.zip", import.meta.url))
 const files = parseSkill(asset)
@@ -44,6 +45,57 @@ test("provides the matching syntax excerpt when asked for syntax", () => {
   const trail = lookupSkill(files, "trail profile")
   assert.match(trail, /^references\/syntax-and-dsl\.md/)
   assert.match(trail, /trail_profile open/)
+})
+
+test("finds command declarations and neighboring variables for multi-topic syntax searches", () => {
+  for (const query of ["repeat sample time", "repeat sample 时间", "compose repeat sample time"]) {
+    const result = lookupSkill(files, query)
+    assert.match(result, /^references\/syntax-and-dsl\.md/)
+    assert.match(result, /repeat <N> as/)
+    assert.match(result, /sample\.index/)
+    assert.match(result, /time\.s/)
+    assert.ok(result.length <= 2000)
+  }
+  assert.match(lookupSkill(files, "repeat syntax"), /repeat <N> as/)
+  assert.match(lookupSkill(files, "sphere syntax"), /draw sphere radius/)
+  for (const query of ["color shape", "粒子颜色和形状"]) {
+    assert.match(lookupSkill(files, query), /soft_dot` \/ `square` \/ `line/)
+  }
+  assert.match(lookupSkill(files, "repeat example"), /^examples\/.+\.mcfunction/)
+})
+
+test("returns a concise signature even if the bundled guide lists a bare name or omits the function", () => {
+  for (const query of ["ease_in_out(t)", "ease_in_out 参数", "ease in out signature"]) {
+    const result = lookupSkill(files, query)
+    assert.match(result, /ease_in_out\(a, b, t\)/)
+    assert.ok(result.length < 150)
+  }
+  const color = lookupSkill(files, "hsv() rgb() mix()")
+  for (const signature of ["hsv(h, s, v)", "rgb(r, g, b)", "mix(a, b, t)"]) {
+    assert.ok(color.includes(signature))
+  }
+  assert.match(lookupSkill(files, "ease_in_elastic()"), /外观曲线/)
+  assert.match(lookupSkill(files, "hsv example"), /hsv\(h, s, v\)/)
+  assert.match(lookupSkill(files, "trail_color"), /^references\//)
+})
+
+test("distinguishes a moving single point from a named point set", () => {
+  for (const query of ["pointset draw points 单个点语法", "draw line points 单点 vec3 参数", "dynamic single point", "draw point"]) {
+    const result = lookupSkill(files, query)
+    assert.match(result, /draw curve vec3\(cos\(time\.s\), 0, sin\(time\.s\)\) render points samples 1/)
+    assert.match(result, /命名点集用 `draw pointset`/)
+    assert.ok(result.length < 250)
+  }
+  assert.match(lookupSkill(files, "draw pointset syntax"), /pointset define/)
+  assert.match(lookupSkill(files, "单点示例"), /^examples\/motion\/staggered-lift\.mcfunction/)
+})
+
+test("formula hint lookup exposes signatures and argument constraints", () => {
+  assert.match(formulaHelp("math.polar") ?? "", /polar\(r, theta\[, y\]\).*弧度/)
+  assert.match(formulaHelp("distance") ?? "", /distance\(a, b\).*同维/)
+  assert.match(formulaHelp("rand01") ?? "", /rand01\(channel\).*整数字面量/)
+  assert.match(formulaHelp("normalize") ?? "", /normalize\(v\).*零向量/)
+  assert.equal(formulaHelp("trail_color"), undefined)
 })
 
 test("reads a file by exact path and paginates without skipping or duplicating lines", () => {
@@ -93,4 +145,18 @@ test("fetches lazily, shares an in-flight load, and allows retry after an HTTP f
   assert.equal((await pending).length, files.length)
   assert.equal(loadSkill(), pending)
   assert.equal(requests, 2)
+})
+
+test("tool hints preserve exact file access, condense references and provide concrete grammar", () => {
+  assert.equal(lookupToolHint(files,"SKILL.md",9),lookupSkill(files,"SKILL.md",9))
+  const hint = lookupToolHint(files,"glow 语法")
+  assert.match(hint,/references\/syntax-and-dsl\.md\n\d+ /)
+  assert.ok(hint.length < 700)
+  assert.match(lookupToolHint(files,"draw circle radius 语法"),/radius \(2\)/)
+  assert.match(lookupToolHint(files,"球面旋转时间循环"),/spherical/)
+  assert.match(lookupToolHint(files,"螺旋曲线"),/render ribbon/)
+  assert.match(lookupToolHint(files,"render ribbon look 块内可用变量 sample.u size 表达式 花瓣宽度"),/size 必须为静态正数/)
+  assert.match(lookupToolHint(files,"内置数学函数 随机 rand noise floor fract TAU sin cos smoothstep"),/noise\(x,y,z/)
+  assert.match(lookupToolHint(files,"时间变量 T 含义 秒 归一化"),/time\.s/)
+  assert.match(lookupToolHint(files,"ease_in_out 的参数"),/ease_in_out\(0, 1, p\)/)
 })

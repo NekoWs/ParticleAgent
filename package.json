@@ -12,6 +12,9 @@
     "preview": "vite preview",
     "test": "node --test test/*.test.ts",
     "test:e2e": "node test/browser.mjs",
+    "test:examples": "node test/examples.mjs",
+    "test:benchmark": "node test/benchmark.mjs",
+    "test:render": "node test/render.mjs",
     "typecheck": "tsc --noEmit",
     "test:live": "node test/live.mjs"
   },

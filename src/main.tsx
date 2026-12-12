@@ -7,10 +7,12 @@ import { Dock } from './Dock.tsx'
 import { Chat } from './Chat.tsx'
 import { Preview } from './Preview.tsx'
 import { Dialogs } from './Dialogs.tsx'
+import { useExitPresence } from './presence.ts'
 import { initialize, open, useWorkspace } from './workspace.ts'
 
 function App() {
   const { project, toast, failure, saving } = useWorkspace()
+  const visibleToast = useExitPresence(toast)
   return <>
     <header className="topbar">
       <div className="brand"><img src="./mark.svg" alt=""/><h1>ParticleAgent</h1></div>
@@ -27,7 +29,7 @@ function App() {
     </header>
     <main><Dock chat={<Chat/>} viewer={<Preview/>}/></main>
     <Dialogs/>
-    {toast && <div className="toast" role="status">{toast}</div>}
+    {visibleToast && <div className="toast floating-surface" role="status" inert={!toast}>{visibleToast}</div>}
   </>
 }
 

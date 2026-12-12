@@ -1,9 +1,10 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { Box, ChevronDown, CodeXml, Crosshair, Download, Grid2x2, Maximize, Minimize, Pause, Play, Repeat2, RotateCcw, Scan, StepBack, StepForward, View } from 'lucide-react'
+import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Box, Check, ChevronDown, CodeXml, Crosshair, Download, Grid2x2, Maximize, Minimize, Pause, Play, Repeat2, RotateCcw, Scan, StepBack, StepForward, View } from 'lucide-react'
 import { viewer } from './bridge.ts'
 import { Icon, number } from './ui.tsx'
 import { change, download, send as sendPrompt, useWorkspace } from './workspace.ts'
 import { timecode } from 'particle-viewer/src/ui/timeline.ts'
+import { useExitPresence } from './presence.ts'
 
 const Code = lazy(() => import('./Code.tsx'))
 const { send } = viewer
@@ -34,6 +35,93 @@ const Stage = memo(function Stage() {
   </div>
 })
 
+const playbackRates = [0.25, 0.5, 0.75, 1, 1.5, 2]
+
+function PlaybackSpeed({ speed, rate }: { speed: number; rate(value: number): void }) {
+  const [open, setOpen] = useState(false)
+  const present = useExitPresence(open || undefined)
+  const picker = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const id = useId()
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const root = picker.current!
+    const popup = menu.current!
+    const panel = root.closest('.preview')!
+    function locate() {
+      const anchor = root.getBoundingClientRect()
+      const bounds = panel.getBoundingClientRect()
+      const above = anchor.top - Math.max(0, bounds.top) - 12
+      const below = Math.min(window.innerHeight, bounds.bottom) - anchor.bottom - 12
+      const opensAbove = above >= below
+      const available = opensAbove ? above : below
+      if (!anchor.width || available < 34) {
+        setOpen(false)
+        return
+      }
+      popup.dataset.above = String(opensAbove)
+      popup.style.maxHeight = available + 'px'
+    }
+    const close = () => setOpen(false)
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.contains(event.target)) close()
+    }
+
+    locate()
+    const selected = popup.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? popup.querySelector('button')
+    selected?.focus({ preventScroll: true })
+    selected?.scrollIntoView({ block: 'nearest' })
+    const observer = new ResizeObserver(locate)
+    observer.observe(panel)
+    observer.observe(root)
+    document.addEventListener('pointerdown', closeOutside, true)
+    window.addEventListener('blur', close)
+    window.addEventListener('resize', locate)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('pointerdown', closeOutside, true)
+      window.removeEventListener('blur', close)
+      window.removeEventListener('resize', locate)
+    }
+  }, [open])
+
+  function close() {
+    trigger.current?.focus({ preventScroll: true })
+    setOpen(false)
+  }
+
+  function menuKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+      return
+    }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const items = Array.from(event.currentTarget.querySelectorAll('button'))
+    const current = items.indexOf(document.activeElement as HTMLButtonElement)
+    const offset = event.key === 'ArrowDown' ? 1 : -1
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + offset + items.length) % items.length
+    items[next]?.focus()
+  }
+
+  return <div ref={picker} className="speed" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
+    <button ref={trigger} className="speed-trigger" type="button" title="播放速度" aria-label="播放速度"
+      aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
+      onClick={() => setOpen(!open)} onKeyDown={e => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setOpen(true) }
+      }}>{speed}×<ChevronDown aria-hidden="true"/></button>
+    {present && <div id={id} ref={menu} className="popover speed-menu floating-surface" role="menu" aria-label="播放速度"
+      inert={!open} onKeyDown={menuKey}>
+      {playbackRates.map(value => <button key={value} type="button" role="menuitemradio" aria-checked={speed === value} tabIndex={-1}
+        onClick={() => { rate(value); close() }}><span>{value}×</span>{speed === value && <Check aria-hidden="true"/>}</button>)}
+    </div>}
+  </div>
+}
+
 function Playback({ loop, speed, toggle, rate }: { loop: boolean; speed: number; toggle(): void; rate(value: number): void }) {
   const { playing, tick, duration } = useSyncExternalStore(viewer.subscribe, viewer.snapshot)
   return <div className="transport">
@@ -46,8 +134,7 @@ function Playback({ loop, speed, toggle, rate }: { loop: boolean; speed: number;
       style={{ '--progress': (duration ? tick / duration * 100 : 0) + '%' } as CSSProperties}
       onChange={e => send({ type: 'seek', tick: e.target.valueAsNumber })}/>
     <time className="end">{timecode(duration)}</time>
-    <label className="speed">{speed}×<ChevronDown/><select title="播放速度" aria-label="播放速度" value={speed} onChange={e => rate(Number(e.target.value))}>
-      {[0.25, 0.5, 0.75, 1, 1.5, 2].map(n => <option value={n} key={n}>{n}×</option>)}</select></label>
+    <PlaybackSpeed speed={speed} rate={rate}/>
     <Icon title="循环播放" aria-pressed={loop} onClick={toggle}><Repeat2/></Icon>
   </div>
 }

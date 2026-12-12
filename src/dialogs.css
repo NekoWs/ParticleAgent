@@ -1,7 +1,26 @@
 dialog { background: var(--surface); color: var(--text); width: min(528px, calc(100vw - 24px)); max-width: none; padding: 0; max-height: calc(100dvh - 26px); overflow: hidden; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 65px #0008; }
-dialog[open] { animation: enter .15s ease-out; }
-dialog::backdrop { background: #05070bb5; backdrop-filter: blur(3px); }
-@keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+dialog {
+  opacity: 0;
+  translate: 0 6px;
+  pointer-events: none;
+  transition: opacity .16s ease, translate .16s ease, display .16s allow-discrete, overlay .16s allow-discrete;
+}
+dialog[open] { opacity: 1; translate: none; pointer-events: auto; }
+dialog::backdrop {
+  background: #05070bb5;
+  backdrop-filter: blur(3px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s ease, display .16s allow-discrete, overlay .16s allow-discrete;
+}
+dialog[open]::backdrop { opacity: 1; pointer-events: auto; }
+@starting-style {
+  dialog[open] { opacity: 0; translate: 0 6px; }
+  dialog[open]::backdrop { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog::backdrop { transition: none; }
+}
 .modal-inner { display: flex; flex-direction: column; max-height: calc(100dvh - 28px); }
 .modal-head, dialog footer { display: flex; flex: none; align-items: center; border-bottom: 1px solid var(--edge); justify-content: space-between; padding: 13px 18px 13px 21px; }
 .modal-head h2 { font-size: 16px; font-weight: 600; }

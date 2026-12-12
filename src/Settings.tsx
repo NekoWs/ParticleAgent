@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Eye, EyeOff, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { listModels, type Model } from './api.ts'
+import { EffortInput } from './EffortInput.tsx'
+import { defaultFilmstripFrames, maxFilmstripFrames } from './viewer-protocol.ts'
 import { defaultModel, message, type Settings } from './types.ts'
 import { open, configure, localModel, localURL, useWorkspace } from './workspace.ts'
 import { Icon, ModalFrame } from './ui.tsx'
@@ -73,6 +75,9 @@ export function ModelSettings() {
     if (!current) return setError('请获取模型或输入模型 ID 并添加')
     const bad = data.models.find(m => !Number.isSafeInteger(m.context) || !Number.isSafeInteger(m.output) || m.context < 512 || m.output <= 0 || m.output >= m.context)
     if (bad) return setError(bad.id + ' 的上下文长度至少 512，输出长度须为更小的正整数')
+    const invalidFrames = data.models.find(m => m.vision && m.filmstripFrames !== undefined &&
+      (!Number.isInteger(m.filmstripFrames) || m.filmstripFrames < 1 || m.filmstripFrames > maxFilmstripFrames))
+    if (invalidFrames) return setError(invalidFrames.id + ' 的胶片条帧数应为 1–' + maxFilmstripFrames + ' 的整数')
     if (current.effort && !current.effortField.trim()) return setError('请填写思考强度对应的字段名')
     configure({ ...data, models: data.models.map(m => ({ ...m, alias: m.alias?.trim() })),
       apiKey: data.apiKey.trim(), baseUrl: data.baseUrl.trim() })
@@ -127,10 +132,15 @@ export function ModelSettings() {
         <div className="form-pair">
           <label>上下文长度<input type="number" min={512} value={current.context || ''} onChange={e => changeModel({ context: Number(e.target.value) })}/></label>
           <label>最大输出长度<input type="number" min={1} value={current.output || ''} onChange={e => changeModel({ output: Number(e.target.value) })}/></label>
-          <label>思考强度<input list="efforts" placeholder="跟随服务默认值" value={current.effort} onChange={e => changeModel({ effort: e.target.value })}/></label>
-          <datalist id="efforts">{['none','minimal','low','medium','high','xhigh'].map(x => <option key={x}>{x}</option>)}</datalist>
+          <EffortInput key={current.id} value={current.effort} onChange={effort => changeModel({ effort })}/>
           <label>自定义字段名<input value={current.effortField} onChange={e => changeModel({ effortField: e.target.value })}/></label>
         </div>
+        {current.vision && <div className="form-pair">
+          <label>胶片条默认帧数<input type="number" min={1} max={maxFilmstripFrames} step={1}
+            placeholder={String(defaultFilmstripFrames)} value={current.filmstripFrames ?? ''}
+            onChange={e => changeModel({ filmstripFrames:e.target.value ? Number(e.target.value) : undefined })}/></label>
+          <p className="hint">每次 1–{maxFilmstripFrames} 帧，默认 {defaultFilmstripFrames} 帧。模型可指定帧数和时间段，帧数越多图片用量越高。</p>
+        </div>}
         <p className="hint">强度留空时不发送。支持自定义值、JSON 和嵌套字段，如 reasoning.effort。</p>
       </section>}
       {error && <div role="alert" className="problem">{error}</div>}

@@ -6,6 +6,7 @@ import { type Entry, message, modelLabel } from './types.ts'
 import { Icon, number } from './ui.tsx'
 import { DockButton } from './Dock.tsx'
 import { totals } from './Dialogs.tsx'
+import { useExitPresence } from './presence.ts'
 import './reasoning.css'
 
 const prompts = [
@@ -77,14 +78,20 @@ function Reasoning({ text, live = false }: { text?: string; live?: boolean }) {
   </div>
 }
 
-function ToolNotice({ text, detail, failed }: { text: string; detail: string; failed: boolean }) {
+function ToolNotice({ text, detail, role, images }: { text: string; detail: string; images?: string[]; role: 'action' | 'error' | 'warning' }) {
   const [expanded, setExpanded] = useState(true)
   const id = useId()
-  return <div className={'event tool-event ' + (failed ? 'error' : 'action')}>
+  return <div className={'event tool-event ' + role}>
     <button type="button" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {failed ? <CircleAlert/> : <Check/>}{text}<ChevronDown className="tool-arrow"/>
+      {role === 'action' ? <Check/> : <CircleAlert/>}{text}<ChevronDown className="tool-arrow"/>
     </button>
     <small id={id} hidden={!expanded}>{detail}</small>
+    {expanded && images?.length && <details className="capture-review">
+      <summary>查看模型收到的画面</summary>
+      {images.map((image,i) => <a key={i} href={image} download={'preview-' + (i + 1) + '.jpg'} title="下载原图">
+        <img loading="lazy" src={image} alt={text + ' · 第 ' + (i + 1) + ' 页'}/>
+      </a>)}
+    </details>}
   </div>
 }
 
@@ -97,8 +104,8 @@ const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string }
     {reasoning && <Reasoning text={reasoning}/>}
     <Markdown skipHtml components={{ img: () => null, a: ({children}) => <span>{children}</span> }}>{text}</Markdown>
   </div>
-  if (detail && !version && (role === 'action' || role === 'error'))
-    return <ToolNotice text={text} detail={detail} failed={role === 'error'}/>
+  if (detail && !version && (role === 'action' || role === 'error' || role === 'warning'))
+    return <ToolNotice text={text} detail={detail} role={role} images={images}/>
   return <div className={'event ' + role}>
     {role === 'error' ? <CircleAlert/> : role === 'action' ? <Check/> : <CircleCheck/>}
     <span>{text}{detail && <small>{detail}</small>}</span>
@@ -110,18 +117,27 @@ function ModelPicker() {
   const { settings } = useWorkspace()
   const [menu, toggle] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const present = useExitPresence(menu || undefined)
   useEffect(() => {
     const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) toggle(false) }
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
   }, [])
-  return <div ref={ref} className="model-picker" onKeyDown={e => { if (e.key === 'Escape') toggle(false) }}>
-    <button aria-expanded={menu} title="选择模型" onClick={() => settings.models.length ? toggle(!menu) : open('settings')}>
+  function close() {
+    trigger.current?.focus({ preventScroll: true })
+    toggle(false)
+  }
+  return <div ref={ref} className="model-picker" onKeyDown={e => {
+    if (menu && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() }
+  }}>
+    <button ref={trigger} aria-expanded={menu} aria-controls={menu ? id : undefined} title="选择模型" onClick={() => settings.models.length ? toggle(!menu) : open('settings')}>
       <Cpu/><span title={settings.current}>{modelLabel(settings, settings.current) || '选择模型'}</span><ChevronDown/></button>
-    {menu && <div className="popover model-list">
-      {settings.models.map(m => <button key={m.id} onClick={() => { configure({ ...settings, current: m.id }); toggle(false) }}>
+    {present && <div id={id} className="popover model-list floating-surface" inert={!menu}>
+      {settings.models.map(m => <button key={m.id} onClick={() => { configure({ ...settings, current: m.id }); close() }}>
         <Cpu/><span title={m.id}>{m.alias || m.id}{m.alias && <small>{m.id}</small>}</span>{m.id === settings.current && <Check className="accent"/>}</button>)}
-      <button onClick={() => { toggle(false); open('settings') }}><Settings2/>管理模型</button>
+      <button onClick={() => { close(); open('settings') }}><Settings2/>管理模型</button>
     </div>}
   </div>
 }

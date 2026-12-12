@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { estimatedInput, type Message } from '../src/api.ts'
 import { initialMessages, modelTools, partialCode, runAgent, system } from '../src/agent.ts'
+import { designBrief, syntaxBrief } from '../src/design.ts'
+import { unwrapDocument, explainIssue } from '../src/diagnostics.ts'
 import { patch, readPage } from '../src/patch.ts'
 import { parseSkill } from '../src/skill.ts'
-import { defaultModel, type Entry } from '../src/types.ts'
+import { cacheSummary, defaultModel, restoreSettings, type Entry } from '../src/types.ts'
 
 const model = defaultModel('example')
 const user: Entry = { id: '1', role: 'user', text: '写一个蓝色圆环。' }
@@ -63,6 +65,7 @@ function harness(code = '') {
     entry(entry: Omit<Entry,'id'>) { steps.push(entry.text) },
     preview() {}, stream(_text: string, _action: string, _code: string, _reasoning?: string) {}, usage() {},
     async capture() { return 'data:image/png;base64,xx' },
+    async filmstrip({ frames }: {frames:number;start?:number;end?:number}) { return { images:['page-1','page-2'], times:Array.from({length:frames},(_,i)=>i) } },
   }
   return { hooks, steps }
 }
@@ -253,4 +256,222 @@ test('stale manual revisions or partial receipts cannot be submitted', async t =
     assert.ok(!steps.includes('完成'))
     mock.mock.restore()
   }
+})
+
+test('locating text in a long file only authorizes the returned page and preserves unicode', () => {
+  const source = 'top\n' + '🪐'.repeat(5000) + 'focus\nend'
+  const page = readPage(source, 1, 1, 31, 'focus')
+  assert.match(page.content, /第 2 行.*\n.*focus/)
+  assert.doesNotMatch(page.content, /[\uD800-\uDFFF]/u)
+  assert.equal(patch(source, [{old:'focus', replacement:'star'}], [page]), source.replace('focus','star'))
+  assert.throws(() => patch(source, [{old:'top', replacement:'bad'}], [page]), /范围/)
+  assert.throws(() => readPage(source, 1, 1, 4, 'focus'), /缩短/)
+  assert.throws(() => readPage(source, 2, 2), /切断/)
+})
+
+test('anchor edits require complete coverage, order, uniqueness and no overlaps', () => {
+  const doc = 'head\nmiddle\ntail\nmore'
+  const changes = [{old:'head', through:'tail', replacement:'ok'}]
+  assert.equal(patch(doc, changes, [{from:0,to:5},{from:5,to:16}]), 'ok\nmore')
+  assert.throws(() => patch(doc, changes, [{from:0,to:4},{from:5,to:16}]), /范围/)
+  assert.throws(() => patch(doc, [{...changes[0],through:'l'}],[readPage(doc)]), /多处/)
+  assert.throws(() => patch(doc, [{...changes[0],old:'more'}],[readPage(doc)]), /之后/)
+  assert.throws(() => patch(doc, [...changes,{old:'middle',replacement:'x'}],[readPage(doc)]), /重叠/)
+})
+
+test('multiple edits are one atomic operation, repeated validation reuses the verified revision', async t => {
+  const { hooks, steps } = harness('red green')
+  const validate = t.mock.method(hooks, 'validate')
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
+    const { messages } = JSON.parse(String(init.body))
+    switch (++count) {
+      case 1: return reply('', call('read', {}))
+      case 2: return reply('', call('edit', {changes:[{old:'red',replacement:'cyan'}]}),
+        {...call('edit', {changes:[{old:'green',replacement:'blue'}]}), id:'second'}, call('validate',{}))
+      default:
+        assert.deepEqual(messages.filter((m: Message) => m.role === 'tool').map((m: Message) => m.tool_call_id),
+          ['call_edit','second','call_validate'])
+        return reply('完成')
+    }
+  })
+  assert.deepEqual(await runAgent(connection, model, [], user, hooks, new AbortController().signal), {wrote:true,error:''})
+  assert.equal(hooks.source(), 'cyan blue')
+  assert.equal(steps.filter(x=>x==='apply').length, 1)
+  assert.equal(validate.mock.callCount(), 0)
+})
+
+test('a validation of unchanged text cannot disguise a rejected batch of edits', async t => {
+  const { hooks, steps } = harness('before')
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    switch (++count) {
+      case 1: return reply('', call('read',{}))
+      case 2: return reply('', call('edit',{changes:[{old:'before',replacement:'partial'}]}),
+        {...call('edit',{changes:[{old:'missing',replacement:'x'}]}),id:'second'})
+      case 3: return reply('', call('validate',{}))
+      default: return reply('完成')
+    }
+  })
+  const result = await runAgent(connection, model, [], user, hooks, new AbortController().signal)
+  assert.match(result.error, /未找到/)
+  assert.equal(hooks.source(),'before')
+  assert.ok(!steps.includes('完成'))
+})
+
+test('alternating requests on the same version stop without rechecking the same timeline', async t => {
+  const { hooks } = harness('x')
+  const validate = t.mock.method(hooks, 'validate')
+  let count = 0
+  t.mock.method(globalThis,'fetch',async () => ++count > 7 ? reply('unexpected') : reply('',call(count%2 ? 'read':'validate',{})))
+  await assert.rejects(runAgent(connection, model, [], user, hooks, new AbortController().signal), /重复/)
+  assert.equal(count, 6)
+  assert.equal(validate.mock.callCount(), 1)
+})
+
+test('abnormal and truncated responses cannot execute a write, one shorter retry can succeed', async t => {
+  for (const finish of ['length', 'content_filter']) {
+    const { hooks, steps } = harness()
+    let count = 0
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+      if (++count === 1) return Response.json({choices:[{finish_reason:finish,message:{content:'',tool_calls:[call('write',{code:'partial'})]}}]})
+      if (count === 2) return reply('',call('write',{code:'complete'}))
+      return reply('完成')
+    })
+    const run = runAgent(connection, model, [], user, hooks, new AbortController().signal)
+    if (finish === 'length') {
+      assert.equal((await run).error, '')
+      assert.equal(hooks.source(), 'complete')
+      assert.equal(steps.filter(x=>x==='apply').length, 1)
+    } else {
+      await assert.rejects(run,/content_filter/)
+      assert.equal(hooks.source(),'')
+    }
+    fetch.mock.restore()
+  }
+})
+
+test('small contexts receive a readable first page with output space reserved', async t => {
+  const { hooks } = harness('粒'.repeat(3600))
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
+    if (++count === 1) return reply('',call('read',{}))
+    const body = JSON.parse(String(init.body))
+    assert.match(body.messages.at(-1).content, /继续 read/)
+    assert.ok(body.max_tokens >= 128)
+    return reply('已阅读')
+  })
+  const result = await runAgent(connection, {...model,context:4096,output:1024}, [], {...user,text:'只读代码'}, hooks, new AbortController().signal)
+  assert.equal(result.error,'')
+  assert.equal(count, 2)
+})
+
+test('high defaults apply to new and previously unset models without overriding provider choices', () => {
+  const blank = {...model,effort:''}
+  const saved = {...connection, local:false, current:model.id, models:[blank,{...blank,effort:'low'},
+    {...blank,effort:'custom'}, {...blank,effortField:'options.effort'}]}
+  assert.equal(defaultModel('new').effort,'high')
+  assert.deepEqual(restoreSettings(saved).models.map(m=>m.effort),['high','low','custom',''])
+  assert.equal(restoreSettings({...saved,effortVersion:1}).models[0].effort,'')
+})
+
+test('usage weights cache hits by reported input and distinguishes zero from missing', () => {
+  assert.deepEqual(cacheSummary([{input:200,cached:0}]), {reported:0,cached:0,uncached:0,rate:undefined})
+  assert.deepEqual(cacheSummary([
+    {input:500, cached:0, cacheReported:true},
+    {input:1500, cached:1000, cacheReported:true},
+    {input:500, cached:0, cacheReported:false},
+    {input:0, cached:100},
+  ]), {reported:2,cached:1000,uncached:1000,rate:.5})
+})
+
+test('tools and messages keep stable prefixes until the document changes', async t => {
+  const { hooks } = harness('bad')
+  const requests: {messages:Message[], tools:unknown[]}[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
+    const request = JSON.parse(String(init.body))
+    requests.push(request)
+    switch (requests.length) {
+      case 1: return reply('',call('read',{}))
+      case 2: return reply('',call('edit',{changes:[{old:'bad',replacement:'fixed'}]}))
+      default: return reply('已修复')
+    }
+  })
+  const result = await runAgent(connection, model, [], {...user,text:'排错'}, hooks, new AbortController().signal)
+  assert.equal(result.error,'')
+  const [first, second, third] = requests
+  assert.deepEqual(first.tools,second.tools.slice(0,first.tools.length))
+  assert.deepEqual(first.messages,second.messages.slice(0,first.messages.length))
+  assert.deepEqual(first.tools,third.tools)
+  assert.ok(!JSON.stringify(third).includes('编辑器报错：invalid'))
+})
+
+test('brief respects artistic constraints without giving editing or Q&A tasks a visual template', () => {
+  assert.equal(designBrief('修复当前报错',true),'')
+  assert.equal(designBrief('只把特效的采样改成 96',true),'')
+  assert.equal(designBrief('请查技能，不用改代码。',false),'')
+  assert.match(designBrief('原版篝火青烟',false),/glow none/)
+  assert.match(syntaxBrief('原版粒子'),/emitter.*look.*glow none/)
+  assert.doesNotMatch(designBrief('极简平面单线',false),/立体|厚度|暗部/)
+  const object = designBrief('设计一座立体雕塑',false)
+  assert.match(object,/剪影/)
+  assert.match(object,/锚点/)
+  assert.match(designBrief('星轨无缝循环',false),/首尾/)
+  assert.doesNotMatch(designBrief('自由创作',false),/蓝紫|圆环|螺旋|球面|花瓣/)
+})
+
+test('generated files recover command wrappers, while parser errors provide local syntax hints', () => {
+  for (const prefix of ['compose','particle compose','pdraw particle compose'])
+    assert.equal(unwrapDocument(prefix + ' mist at ~ ~ ~ {}'),'pdraw particle compose mist at ~ ~ ~ {}')
+  assert.equal(unwrapDocument('# compose fx at ~ ~ ~'), '# compose fx at ~ ~ ~')
+  const source = 'pdraw particle compose mist at ~ ~ ~ {\n  repeat 3 as p {\n    life 20;\n  }\n}'
+  assert.match(explainIssue(source,'第 3 行，第 5 列：需要 draw'),/最外层/)
+  assert.match(explainIssue('radius 2','第 1 行，第 8 列：需要 ('),/radius \(2\)/)
+  assert.equal(explainIssue(source,'NaN 18720 · tick 0'),'NaN 18720 · tick 0')
+})
+
+test('new files can repair scalar radii and misplaced lifetime without changing literal edits', () => {
+  const raw = 'particle compose ring at ~ ~1 ~ { draw circle plane xz radius 2 render ribbon samples 96 { look { glow additive; } } } life 100;'
+  const code = unwrapDocument(raw)
+  assert.match(code, /^pdraw particle compose ring/)
+  assert.match(code, /radius \(2\) render/)
+  assert.match(code, /life 100; }$/)
+  assert.equal(unwrapDocument(code), code)
+  assert.equal(patch('old',[{old:'old',replacement:raw}],[readPage('old')]),raw)
+  assert.equal(unwrapDocument('# ' + raw), '# ' + raw)
+})
+
+test('filmstrip is vision-only, validates duration parameters and sends every page exactly once', async t => {
+  const { hooks } = harness('effect')
+  const filmstrip = t.mock.method(hooks,'filmstrip')
+  let step = 0
+  t.mock.method(globalThis,'fetch',async (_url: URL, init: RequestInit) => {
+    const {messages} = JSON.parse(String(init.body))
+    switch (++step) {
+      case 1: return reply('',call('snapshot',{frames:31}))
+      case 2:
+        assert.match(messages.at(-1).content, /整数/)
+        return reply('',call('snapshot',{frames:3,start:4,end:1}))
+      case 3:
+        assert.match(messages.at(-1).content, /起止时间/)
+        return reply('',call('snapshot',{timeline:true}))
+      default:
+        assert.equal(messages.at(-1).role,'user')
+        assert.deepEqual(messages.at(-1).content.map((part:{image_url:{url:string}})=>part.image_url.url),['page-1','page-2'])
+        return reply('已看完')
+    }
+  })
+  await runAgent(connection,{...model,vision:true,filmstripFrames:10},[],user,hooks,new AbortController().signal)
+  assert.equal(filmstrip.mock.callCount(),1)
+  assert.equal(filmstrip.mock.calls[0].arguments[0].frames,10)
+})
+
+test('a model without image support cannot trigger capture by inventing a tool call', async t => {
+  const { hooks } = harness('effect')
+  const capture = t.mock.method(hooks,'capture')
+  const filmstrip = t.mock.method(hooks,'filmstrip')
+  let step = 0
+  t.mock.method(globalThis,'fetch',async () => ++step === 1 ? reply('',call('snapshot',{frames:10})) : reply('不支持图片'))
+  await runAgent(connection,model,[],user,hooks,new AbortController().signal)
+  assert.equal(capture.mock.callCount()+filmstrip.mock.callCount(),0)
 })

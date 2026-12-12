@@ -7,6 +7,7 @@ export interface Model {
   id: string
   alias?: string
   vision: boolean
+  filmstripFrames?: number
   context: number
   output: number
   effort: string
@@ -44,6 +45,7 @@ export interface Usage {
   input: number
   output: number
   cached: number
+  cacheReported?: boolean
   reasoning: number
   estimated: boolean
   durationMs: number
@@ -371,7 +373,7 @@ class Accumulator {
     const output = count(this.usage.completion_tokens ?? this.usage.output_tokens)
     const inputDetails = object(this.usage.prompt_tokens_details ?? this.usage.input_tokens_details)
     const outputDetails = object(this.usage.completion_tokens_details ?? this.usage.output_tokens_details)
-    const cached = count(inputDetails?.cached_tokens ?? this.usage.prompt_cache_hit_tokens ?? this.usage.cached_tokens) ?? 0
+    const cached = count(inputDetails?.cached_tokens ?? this.usage.prompt_cache_hit_tokens ?? this.usage.cached_tokens)
     const reasoning = count(outputDetails?.reasoning_tokens ?? this.usage.reasoning_tokens)
     const estimatedReasoning = reasoning ?? estimatedTokens(this.reasoning)
     const estimatedOutput = output ?? (estimatedTokens(this.text) + estimatedReasoning + estimatedTokens(
@@ -383,7 +385,8 @@ class Accumulator {
     return {
       input: input ?? estimatedInput(messages, tools),
       output: estimatedOutput,
-      cached,
+      cached: cached ?? 0,
+      cacheReported: cached !== undefined && input !== undefined && cached <= input,
       reasoning: estimatedReasoning,
       estimated: input === undefined || output === undefined || (reasoning === undefined && Boolean(this.reasoning)),
       durationMs,

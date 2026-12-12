@@ -2,7 +2,7 @@ import { activate, activeProject, listProjects, readProject, saveProject } from 
 import { useSyncExternalStore } from 'react'
 import { runAgent } from './agent.ts'
 import { viewer } from './bridge.ts'
-import { defaultModel, message, uid, version, type Entry, type Project, type Settings, type RecordUsage } from './types.ts'
+import { defaultModel, restoreSettings, message, uid, version, type Entry, type Project, type Settings, type RecordUsage } from './types.ts'
 import orbit from './orbit.mcfunction?raw'
 
 export const localURL = location.origin + '/__local/v1'
@@ -28,7 +28,7 @@ async function settings(): Promise<Settings> {
   }
   let saved: Settings | undefined
   try { saved = JSON.parse(localStorage.getItem(configKey) || 'null') } catch { /* Use defaults. */ }
-  if (saved && (!saved.local || localModel !== undefined)) return saved
+  if (saved && Array.isArray(saved.models) && (!saved.local || localModel !== undefined)) return restoreSettings(saved)
   return { local: localModel !== undefined, baseUrl: '', apiKey: '',
     models: localModel ? [defaultModel(localModel)] : [], current: localModel ?? '' }
 }
@@ -110,7 +110,7 @@ export function change(fields: Partial<Project>, immediately = false) {
 
 export function configure(settings: Settings) {
   try {
-    localStorage.setItem(configKey, JSON.stringify(settings))
+    localStorage.setItem(configKey, JSON.stringify({ ...settings, effortVersion: 1 }))
   } catch { flash('浏览器存储不可用，模型设置仅本次有效') }
   update({ settings, modal: undefined })
 }
@@ -209,7 +209,8 @@ export async function send() {
       diagnostic: code => viewer.diagnostic(code),
       validate: code => viewer.validate(code, false),
       preview: code => viewer.show(code, true),
-      capture: () => viewer.capture(),
+      capture: timeline => viewer.capture(timeline, state.project.source),
+      filmstrip: options => viewer.filmstrip(options, state.project.source, controller.signal),
       apply(code, reset) {
         clearTimeout(editTimer)
         editTimer = 0
@@ -219,7 +220,11 @@ export async function send() {
         return viewer.validate(code, reset)
       },
       entry: append,
-      stream: (text, action, code, reasoning) => update({ stream: { text, action, code, reasoning } }),
+      stream(text, action, code, reasoning) {
+        const prev = state.stream
+        if (prev && prev.text === text && prev.action === action && prev.code === code && prev.reasoning === reasoning) return
+        update({ stream: { text, action, code, reasoning } })
+      },
       usage(value, partial) {
         const record = { ...value, partial, model: model.id, at: Date.now() }
         if (state.project.id === project.id) change({ usage: [...state.project.usage, record] })

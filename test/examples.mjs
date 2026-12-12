@@ -1,0 +1,41 @@
+// Test the actual bundled grammar and simulation, without a sibling checkout or API.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'vite'
+import { composeSyntax, circleSyntax, emitterSyntax } from '../src/design.ts'
+import { parseSkill } from '../src/skill.ts'
+import { checkTimeline, emptyOutputWarning } from '../src/validation.ts'
+
+const server = await createServer({ configFile:false, server:{ middlewareMode:true, watch:null, hmr:false }, appType:'custom', logLevel:'error' })
+try {
+  const { parseCommand } = await server.ssrLoadModule('/node_modules/particle-viewer/src/command/parse.ts')
+  const { createPreview } = await server.ssrLoadModule('/node_modules/particle-viewer/src/preview/create-preview.ts')
+  const files = parseSkill(await readFile('assets/Design-Particle-VFX-v5.1.zip')).filter(f => f.path.endsWith('.mcfunction'))
+  for (const code of [composeSyntax, emitterSyntax, circleSyntax]) {
+    const { command, issue } = parseCommand(code)
+    assert.ifError(issue)
+    const preview = createPreview(command)
+    const result = await checkTimeline(preview, () => true, String)
+    assert.ifError(result.error)
+    assert.ok(result.count > 0 && !result.transparent)
+  }
+  const failed = []
+  let checked = 0
+  for (const file of files) {
+    try {
+      const { command, issue } = parseCommand(file.content)
+      if (issue) throw issue
+      const simulation = createPreview(command)
+      const result = await checkTimeline(simulation, () => true, String)
+      checked += result.checked
+      assert.ifError(result.error ?? emptyOutputWarning(command, simulation.duration, result.count, result.transparent))
+      assert.equal(result.checked, Math.ceil(simulation.duration) + 1)
+    } catch (error) {
+      failed.push([file.path, String(error)])
+    }
+  }
+  console.log('Skill examples:', files.length, 'time points:', checked)
+  assert.deepEqual(failed, [])
+} finally {
+  await server.close()
+}

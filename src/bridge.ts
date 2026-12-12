@@ -1,4 +1,4 @@
-import type { ViewerCommand, ViewerEvent } from './viewer-protocol.ts'
+import type { Filmstrip, FilmstripOptions, ViewerCommand, ViewerEvent } from './viewer-protocol.ts'
 
 export type FrameState = Extract<ViewerEvent, { type: 'state' }>
 type Receipt = Extract<ViewerEvent, { type: 'loaded' }>
@@ -59,14 +59,22 @@ export class ViewerBridge {
     this.send({ type: 'load', source, reset, id: ++this.sequence })
   }
 
-  private request(command: ViewerCommand & {id: number}) {
+  private request(command: ViewerCommand & {id: number}, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     return new Promise<Reply | undefined>(resolve => {
       const finish = (reply?: Reply) => {
         clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
         this.queue.delete(command.id)
         resolve(reply)
       }
-      const timer = setTimeout(finish, command.type === 'load' ? 30_000 : 12_000)
+      const cancel = () => {
+        if (command.type === 'capture') this.send({ type:'cancelCapture', id:command.id })
+        finish()
+      }
+      const timeout = command.type === 'capture' && command.frames ? 40_000 : command.type === 'load' ? 30_000 : 12_000
+      const timer = setTimeout(cancel, timeout)
+      signal?.addEventListener('abort', cancel, { once:true })
       this.queue.set(command.id, finish)
       this.send(command)
     })
@@ -85,10 +93,29 @@ export class ViewerBridge {
     return { error: '未收到完整校验结果，请重新校验', duration: 0, count: 0 }
   }
 
-  async capture() {
-    const result = await this.request({ type: 'capture', id: ++this.sequence })
-    if (result?.type === 'capture' && result.image) return result.image
-    throw new Error(result?.error || '当前画面不可用')
+  private async take(options: { timeline?: boolean } | FilmstripOptions, source: string, signal?: AbortSignal) {
+    if (source !== this.active.source || this.diagnostic(source)) throw new Error('当前版本未能正常预览，请先 read 核对')
+    const version = this.active.id
+    const result = await this.request({ type: 'capture', id: ++this.sequence, ...options }, signal)
+    signal?.throwIfAborted()
+    if (version !== this.active.id) throw new Error('预览已切换，截图已丢弃')
+    if (result?.type !== 'capture' || result.error) throw new Error(result?.error || '当前画面不可用')
+    return result
+  }
+
+  async capture(timeline = false, source = this.active.source) {
+    const {image} = await this.take({timeline}, source)
+    if (!image) throw new Error('未收到截图')
+    return image
+  }
+
+  async filmstrip(options: FilmstripOptions, source = this.active.source, signal?: AbortSignal): Promise<Filmstrip> {
+    const {images, times} = await this.take(options, source, signal)
+    if (!images?.length || !times || times.length !== options.frames ||
+        images.some(url => !url.startsWith('data:image/jpeg;base64,')) ||
+        times.some((time, index) => !Number.isFinite(time) || time < 0 || (index && time < times[index - 1])))
+      throw new Error('胶片条数据不完整')
+    return {images, times}
   }
 }
 

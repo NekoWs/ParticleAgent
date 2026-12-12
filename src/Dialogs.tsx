@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Clock3, CodeXml, Copy, FileText, MessageSquare, Plus, RotateCcw, Search, Upload } from 'lucide-react'
 import { loadSkill, type SkillFile } from './skill.ts'
-import { change, copy, currentProject, flash, open, replaceSource, switchProject, useWorkspace } from './workspace.ts'
-import { message, modelLabel, type RecordUsage } from './types.ts'
-import { Icon, ModalFrame, number, timestamp } from './ui.tsx'
+import { change, copy, currentProject, flash, open, replaceSource, switchProject, useWorkspace, type Modal } from './workspace.ts'
+import { cacheSummary, message, modelLabel, type RecordUsage } from './types.ts'
+import { Icon, ModalActive, ModalFrame, number, timestamp } from './ui.tsx'
 import { ModelSettings } from './Settings.tsx'
+import { exitRetention, reduceMotion } from './presence.ts'
 
 function Skills() {
   const [files, setFiles] = useState<SkillFile[]>([])
@@ -61,17 +62,21 @@ function Usage() {
   const [all, setAll] = useState(false)
   const records = [...project.usage, ...(all ? projects.filter(p => p.id !== project.id).flatMap(p => p.usage) : [])].sort((a, b) => b.at - a.at)
   const u = totals(records)
+  const cache = cacheSummary(records)
   return <ModalFrame title="用量统计">
     <div className="modal-scroll usage">
       <div className="switchrow"><button aria-pressed={!all} onClick={() => setAll(false)}>当前对话</button><button aria-pressed={all} onClick={() => setAll(true)}>全部对话</button></div>
       <div className="metrics">
-        {[['Token 总量',number(u.total)],['平均输出',u.speed.toFixed(1) + ' t/s'],['输入',number(u.input)],['输出',number(u.output)],['缓存命中',number(u.cached)],['思考',number(u.reasoning)]].map(([k, v]) =>
+        {[['Token 总量',number(u.total)],['平均输出',u.speed.toFixed(1) + ' t/s'],['输入',number(u.input)],['输出',number(u.output)],['缓存命中率',cache.rate === undefined ? '—' : (100 * cache.rate).toFixed(1) + '%'],['思考',number(u.reasoning)]].map(([k, v]) =>
           <div key={k}><span>{k}</span><strong>{v}</strong></div>)}
       </div>
       <p className="hint">{records.length} 次调用 · 累计 {(u.duration / 1000).toFixed(1)} 秒{u.estimated && ' · ≈ 表示含估算值'}</p>
+      <p className="hint">{cache.reported
+        ? <>缓存命中 {number(cache.cached)} · 未命中 {number(cache.uncached)} · 按 {cache.reported} 次有缓存数据的输入 Token 计算</>
+        : '服务未返回可用的缓存统计'}</p>
       {records.map((r,i) => <div className="usage-detail" key={i}>
         <b title={r.model}>{modelLabel(settings, r.model)}</b><small>{timestamp(r.at)}{r.partial && ' · 未完成'}</small>
-        <span>{r.estimated && '≈ '}↑ {number(r.input)}　↓ {number(r.output)}　{r.tokensPerSecond.toFixed(1)} t/s　首字 {(r.firstTokenMs / 1000).toFixed(2)} s</span>
+        <span>{r.estimated && '≈ '}↑ {number(r.input)}　↓ {number(r.output)}　{(r.cacheReported ?? r.cached > 0) && <>缓存 {number(r.cached)}　</>}{r.tokensPerSecond.toFixed(1)} t/s　首字 {(r.firstTokenMs / 1000).toFixed(2)} s</span>
       </div>)}
     </div>
   </ModalFrame>
@@ -114,8 +119,7 @@ function History({ versions }: { versions: boolean }) {
   </ModalFrame>
 }
 
-export function Dialogs() {
-  const { modal } = useWorkspace()
+function DialogContent({ modal }: { modal: Modal }) {
   switch(modal) {
     case 'settings': return <ModelSettings/>
     case 'usage': return <Usage/>
@@ -124,4 +128,30 @@ export function Dialogs() {
     case 'versions': return <History versions/>
     case 'history': return <History versions={false}/>
   }
+}
+
+type DialogEntry = { modal: Modal; id: number }
+
+export function Dialogs() {
+  const { modal } = useWorkspace()
+  const [state, setState] = useState<{ current?: DialogEntry; exiting?: DialogEntry; id: number }>(
+    () => ({ current: modal ? { modal, id: 0 } : undefined, id: 0 }),
+  )
+  if (modal !== state.current?.modal) {
+    const id = state.id + 1
+    setState({ current: modal ? { modal, id } : undefined, exiting: reduceMotion() ? undefined : state.current, id })
+  }
+
+  const { current, exiting } = state
+  useEffect(() => {
+    if (!exiting) return
+    const timer = window.setTimeout(() => {
+      setState(value => value.exiting === exiting ? { ...value, exiting: undefined } : value)
+    }, exitRetention)
+    return () => window.clearTimeout(timer)
+  }, [exiting])
+
+  return [exiting, current].map(entry => entry && <ModalActive.Provider key={entry.id} value={entry === current}>
+    <DialogContent modal={entry.modal}/>
+  </ModalActive.Provider>)
 }

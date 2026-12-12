@@ -9,6 +9,7 @@ import {
   resizeEdges, resizeFloating, sideDock, type DockEdge, type Position, type Rectangle, type ResizeEdge, type Size,
 } from 'particle-viewer/src/ui/dock-layout.ts';
 import './dock.css';
+import { useExitPresence } from './presence.ts';
 
 type Placement = DockEdge | 'float';
 type Layout = {
@@ -247,6 +248,7 @@ export function DockButton() {
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
   const [open, setOpen] = useState(false);
+  const present = useExitPresence(open || undefined);
 
   useLayoutEffect(() => {
     if (!open || !trigger.current || !menu.current) return;
@@ -256,7 +258,9 @@ export function DockButton() {
       const { left, right, bottom, top } = button.getBoundingClientRect();
       const { offsetWidth: width, offsetHeight: height } = popup;
       const x = right - width >= 8 ? right - width : left;
-      const y = bottom + height + 6 <= window.innerHeight - 8 ? bottom + 6 : top - height - 6;
+      const below = bottom + height + 6 <= window.innerHeight - 8;
+      const y = below ? bottom + 6 : top - height - 6;
+      popup.style.setProperty('--surface-offset', below ? '-5px' : '5px');
       popup.style.left = clamp(x, 8, window.innerWidth - width - 8) + 'px';
       popup.style.top = clamp(y, 8, window.innerHeight - height - 8) + 'px';
     };
@@ -308,8 +312,8 @@ export function DockButton() {
         aria-expanded={open} aria-haspopup="menu" aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}
         onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}
       ><PanelsTopLeft size={16} aria-hidden="true" /></button>
-      {open && createPortal(
-        <div id={id} ref={menu} className="dock-menu" role="menu" aria-label="聊天面板布局" onKeyDown={menuKey}>
+      {present && createPortal(
+        <div id={id} ref={menu} className="dock-menu floating-surface" role="menu" aria-label="聊天面板布局" inert={!open} onKeyDown={menuKey}>
           {choices.map(({ placement, label, Icon }) => (
             <button key={placement} type="button" role="menuitemradio" aria-checked={dock.placement === placement}
               onClick={() => { dock.place(placement); close(); }}>
