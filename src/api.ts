@@ -54,6 +54,7 @@ export interface Usage {
 export interface Delta {
   text: string
   calls: Call[]
+  reasoning?: string
 }
 
 export interface Completion extends Delta {
@@ -319,7 +320,7 @@ class Accumulator {
     const calls = [...this.calls.entries()]
       .sort(([left], [right]) => left - right)
       .map(([, call]) => ({ ...call, function: { ...call.function } }))
-    return { text: this.text, calls }
+    return this.reasoning ? { text: this.text, calls, reasoning: this.reasoning } : { text: this.text, calls }
   }
 
   private appendCalls(rawCalls: unknown): boolean {
@@ -357,12 +358,12 @@ class Accumulator {
     this.finish = string(choice.finish_reason).trim() || this.finish
     if (!output) return
     const text = textContent(output.content)
-    const reasoning = textContent(output.reasoning_content ?? output.reasoning)
+    const reasoning = textContent(output.reasoning_content) || textContent(output.reasoning)
     this.text += text
     this.reasoning += reasoning
     const callsChanged = this.appendCalls(output.tool_calls)
     if (text || reasoning || callsChanged) this.firstTokenAt ??= performance.now()
-    if (text || callsChanged) this.onDelta(this.snapshot())
+    if (text || reasoning || callsChanged) this.onDelta(this.snapshot())
   }
 
   getUsage(messages: Message[], tools: Tool[]): Usage {

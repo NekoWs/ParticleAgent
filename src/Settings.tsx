@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Eye, EyeOff, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Check, Eye, EyeOff, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { listModels, type Model } from './api.ts'
 import { defaultModel, message, type Settings } from './types.ts'
 import { open, configure, localModel, localURL, useWorkspace } from './workspace.ts'
@@ -10,6 +10,12 @@ export function ModelSettings() {
   const [data, setData] = useState(settings)
   const [visible, setVisible] = useState(false)
   const [name, setName] = useState('')
+  const [alias, setAlias] = useState('')
+  const activeRow = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const row = activeRow.current
+    if (row?.parentElement) row.parentElement.scrollTop = row.offsetTop - row.parentElement.clientHeight / 2 + row.offsetHeight / 2
+  }, [data.current])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -17,17 +23,23 @@ export function ModelSettings() {
   useEffect(() => () => request.current?.abort(), [])
   const current = data.models.find(m => m.id === data.current)
   const update = (patch: Partial<Settings>) => { setError(''); setData(d => ({ ...d, ...patch })) }
-  const changeModel = (patch: Partial<Model>) => update({ models: data.models.map(m => m === current ? { ...m, ...patch } : m) })
+  const changeModel = (patch: Partial<Model>, id = data.current) => update({ models: data.models.map(m => m.id === id ? { ...m, ...patch } : m) })
 
   function add() {
     const id = name.trim()
     if (!id) return
-    update({ models: data.models.some(m => m.id === id) ? data.models : [...data.models, defaultModel(id)], current: id })
+    const models = data.models.some(m => m.id === id)
+      ? data.models.map(m => m.id === id && alias.trim() ? { ...m, alias: alias.trim() } : m)
+      : [...data.models, { ...defaultModel(id), alias: alias.trim() }]
+    update({ models, current: id })
     setName('')
+    setAlias('')
   }
   function switchSource(local: boolean) {
     request.current?.abort()
     setBusy(false)
+    setName('')
+    setAlias('')
     setNotice('')
     const initial = local && localModel ? [defaultModel(localModel)] : []
     if (settings.local === local) update(settings)
@@ -84,22 +96,33 @@ export function ModelSettings() {
             <Icon title={visible ? '隐藏密钥' : '显示密钥'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff/> : <Eye/>}</Icon></div></label>
           <p className="hint">浏览器直连 OpenAI 兼容接口，服务需允许跨域请求。密钥以明文保存在此浏览器，公共设备请勿保存。</p>
         </>}
-      <div className="form-row">
-        <label className="grow">当前模型<div className="select-field"><select aria-label="当前模型" value={data.current} onChange={e => update({ current: e.target.value })}>
-          {!data.models.length && <option value="">尚未选择</option>}
-          {data.models.map(m => <option key={m.id} value={m.id}>{m.alias?.trim() ? m.alias.trim() + ' · ' + m.id : m.id}</option>)}
-        </select><ChevronDown/></div></label>
-        <button className="button" onClick={fetchList} disabled={busy || (!data.local && !data.baseUrl)}>{busy ? <LoaderCircle className="spin"/> : <RefreshCw/>}获取模型</button>
-        {current && <Icon title="移除此模型" className="remove" onClick={() => {
-          const models = data.models.filter(m => m !== current)
-          update({ models, current: models[0]?.id || '' })
-        }}><Trash2/></Icon>}
-      </div>
-      <div className="form-row"><input className="grow" aria-label="自定义模型 ID" value={name} placeholder="输入自定义模型 ID" onKeyDown={e => { if (e.key === 'Enter') add() }} onChange={e => setName(e.target.value)}/>
-        <button className="button" disabled={!name.trim()} onClick={add}><Plus/>添加模型</button></div>
-      {notice && <span className="hint accent">{notice}</span>}
+      <section className="model-directory">
+        <div className="model-title">
+          <span>模型列表 <small>{data.models.length}</small></span>
+          <button className="button" onClick={fetchList} disabled={busy || (!data.local && !data.baseUrl)}>{busy ? <LoaderCircle className="spin"/> : <RefreshCw/>}获取模型</button>
+        </div>
+        <div className="model-row model-labels"><span>模型 ID</span><span>模型别名</span></div>
+        {!!data.models.length && <div className="model-rows" role="group" aria-label="当前模型">
+          {data.models.map(m => <div key={m.id} ref={m === current ? activeRow : undefined} className="model-row" data-selected={m === current}>
+            <button className="model-id" aria-pressed={m === current} title={m.id} onClick={() => update({current: m.id})}>
+              <span className="model-indicator">{m === current && <Check/>}</span><span>{m.id}</span>
+            </button>
+            <input aria-label={m.id + ' 的模型别名'} value={m.alias ?? ''} maxLength={64} placeholder="使用原 ID" onChange={e => changeModel({alias:e.target.value}, m.id)}/>
+            <Icon title={'移除 ' + m.id} onClick={() => {
+              const models = data.models.filter(item => item !== m)
+              update({ models, current: m === current ? models[0]?.id || '' : data.current })
+            }}><Trash2/></Icon>
+          </div>)}
+        </div>}
+        <div className="model-row model-add" onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add() }}>
+          <input aria-label="自定义模型 ID" value={name} placeholder="输入自定义模型 ID" onChange={e => setName(e.target.value)}/>
+          <input aria-label="新模型别名" value={alias} maxLength={64} placeholder="可选别名" onChange={e => setAlias(e.target.value)}/>
+          <Icon title="添加模型" disabled={!name.trim()} onClick={add}><Plus/></Icon>
+        </div>
+        {notice && <span className="hint accent">{notice}</span>}
+      </section>
       {current && <section className="model-options">
-        <label>模型别名<input value={current.alias ?? ''} maxLength={64} placeholder="可选，仅影响显示，留空使用模型 ID" onChange={e => changeModel({ alias: e.target.value })}/></label>
+        <div className="model-target">当前模型 <strong>{current.alias?.trim() || current.id}</strong>{current.alias?.trim() && <small>{current.id}</small>}</div>
         <label className="toggle-label"><input type="checkbox" checked={current.vision} onChange={e => changeModel({ vision: e.target.checked })}/>支持图片输入和预览截图</label>
         <div className="form-pair">
           <label>上下文长度<input type="number" min={512} value={current.context || ''} onChange={e => changeModel({ context: Number(e.target.value) })}/></label>

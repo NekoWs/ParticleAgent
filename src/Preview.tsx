@@ -2,7 +2,7 @@ import { lazy, memo, Suspense, useEffect, useRef, useState, useSyncExternalStore
 import { Box, ChevronDown, CodeXml, Crosshair, Download, Grid2x2, Maximize, Minimize, Pause, Play, Repeat2, RotateCcw, Scan, StepBack, StepForward, View } from 'lucide-react'
 import { viewer } from './bridge.ts'
 import { Icon, number } from './ui.tsx'
-import { download, useWorkspace } from './workspace.ts'
+import { change, download, send as sendPrompt, useWorkspace } from './workspace.ts'
 import { timecode } from 'particle-viewer/src/ui/timeline.ts'
 
 const Code = lazy(() => import('./Code.tsx'))
@@ -13,7 +13,7 @@ function readPrefs() {
 
 const Stage = memo(function Stage() {
   const state = useSyncExternalStore(viewer.subscribe, viewer.snapshot)
-  const { project } = useWorkspace()
+  const { project, stream } = useWorkspace()
   return <div className="stage">
     <iframe ref={viewer.attach} src="./viewer.html" title="ParticleViewer" allow="fullscreen" />
     <div className="hud">
@@ -23,8 +23,14 @@ const Stage = memo(function Stage() {
     </div>
     {!state.mode ? <div className="stage-label">正在加载 ParticleViewer…</div> :
       !project.source.trim() && state.count === 0 && <div className="stage-label"><Box/>等待粒子代码</div>}
-    {state.error && <div className="diagnostic">{state.error}</div>}
-    <div className="watermark">ParticleViewer</div>
+    {state.error ? <div className="diagnostic">
+      <span>{state.error}</span>
+      {!stream && !project.draft && !project.images.length && viewer.diagnostic(project.source) &&
+        <button className="link" onClick={() => {
+          change({ draft: '请修复当前编辑器报错，只修改出错的部分，保留原有特效设计并验证结果。' })
+          void sendPrompt()
+        }}>让 Agent 修复</button>}
+    </div> : <div className="watermark">ParticleViewer</div>}
   </div>
 })
 

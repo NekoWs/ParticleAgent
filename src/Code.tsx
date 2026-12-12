@@ -1,39 +1,30 @@
 import { useEffect, useRef } from 'react'
-import { EditorView } from '@codemirror/view'
-import { makeEditor } from 'particle-viewer/src/ui/editor.ts'
-import { parseCommand } from 'particle-viewer/src/command/parse.ts'
+import { mountParticleEditor, type ParticleEditor } from 'particle-viewer/src/editor.ts'
 import { Copy, ListIndentIncrease, TextWrap, X } from 'lucide-react'
 import { copy, edit, flash, useWorkspace } from './workspace.ts'
 import { Icon } from './ui.tsx'
 
 export default function Code({ close }: { close(): void }) {
   const host = useRef<HTMLDivElement>(null)
-  const editor = useRef<ReturnType<typeof makeEditor> | undefined>(undefined)
-  const replacing = useRef(false)
+  const editor = useRef<ParticleEditor>(undefined)
   const { project, stream } = useWorkspace()
   const { source } = project
   useEffect(() => {
-    const parent = host.current!
-    const node = makeEditor(parent, source, code => { if (!replacing.current) edit(code) }, () => new Map(), n => n + ' 帧', () => false,
-      skipped => flash(skipped ? '已跳过无法格式化的命令' : '已格式化'))
-    node.setLanguage('粒子代码', '输入 pdraw 命令…')
+    const node = mountParticleEditor(host.current!, {
+      source,
+      label: '粒子代码',
+      placeholder: '输入 pdraw 命令…',
+      onChange: edit,
+      onFormat: skipped => flash(skipped ? '已跳过无法格式化的命令' : '已格式化'),
+    })
     editor.current = node
     return () => {
-      const el = parent.querySelector<HTMLElement>('.cm-editor')
-      if (el) EditorView.findFromDOM(el)?.destroy()
+      editor.current = undefined
+      node.destroy()
     }
   }, [project.id])
   useEffect(() => {
-    const node = editor.current!
-    if (node.source !== source) {
-      replacing.current = true
-      try { node.replace(source) } finally { replacing.current = false }
-    }
-    const timer = setTimeout(() => {
-      const parsed = parseCommand(source)
-      node.highlight(parsed.spans, parsed.issue, parsed.formulas)
-    }, 90)
-    return () => clearTimeout(timer)
+    editor.current?.setSource(source)
   }, [project.id, source])
   return <div className="code-drawer">
     <div className="code-head">

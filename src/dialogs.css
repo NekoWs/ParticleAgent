@@ -16,12 +16,26 @@ dialog footer { border-top: 1px solid var(--edge); border-bottom: none; justify-
 .settings label:not(.button) { display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: #cdd1dc; }
 dialog input:not([type=checkbox]), dialog select { height: 37px; border-radius: 7px; background: #13151b; border: 1px solid #363a47; padding: 0 10px; width: 100%; color: var(--text); font-size: 13px; }
 dialog select { appearance: none; padding-right: 30px; text-overflow: ellipsis; }
-.field, .select-field { position: relative; }
-.select-field svg, .field > button { position: absolute; top: 50%; right: 5px; transform: translateY(-50%); }
-.select-field svg { pointer-events: none; right: 10px; color: var(--muted); width: 14px; }
+.field { position: relative; }
+.field > button { position: absolute; top: 50%; right: 5px; transform: translateY(-50%); }
 .field input[type=password], .field input[type=text] { padding-right: 39px; }
-.form-row { display: flex; gap: 8px; align-items: flex-end; }
-.form-row .button, .form-row .remove { height: 37px; }
+.model-directory { display: grid; gap: 7px; min-width: 0; grid-template-columns: minmax(0,1fr); font-size: 13px; }
+.model-title, .model-target { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.model-target { justify-content: start; flex-wrap: wrap; overflow-wrap: anywhere; font-size: 13px; }
+.model-target strong { font-weight: 500; color: var(--accent); }
+.model-title small, .model-target small { color: var(--muted); font-family: var(--mono); }
+.model-rows { position: relative; overflow-y: auto; max-height: min(215px, 30dvh); overscroll-behavior: contain; }
+.model-row { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr) 31px; gap: 8px; align-items: center; padding: 4px; border-radius: 8px; }
+.model-row[data-selected=true] { background: #dcf58a0c; }
+.model-id { justify-content: start; font: 12px var(--mono); height: 36px; padding: 0 3px; }
+.model-id span:last-child { text-overflow: ellipsis; overflow: hidden; }
+.model-id[aria-pressed=true], .model-add button:enabled { color: var(--accent); }
+.model-indicator { display: grid; place-content: center; flex: none; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--line); }
+.model-id[aria-pressed=true] .model-indicator { background: var(--accent); color: var(--surface); }
+.model-indicator svg { width: 12px; stroke-width: 3; }
+.model-labels { font-size: 12px; padding-block: 0; color: var(--muted); }
+.model-rows .icon-btn:hover { color: #ffa6a1; }
+.model-rows .icon-btn svg { width: 15px; }
 .model-options { padding-top: 16px; border-top: 1px solid var(--edge); }
 .form-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
 .settings .toggle-label:not(.button) { flex-direction: row; align-items: center; cursor: pointer; }

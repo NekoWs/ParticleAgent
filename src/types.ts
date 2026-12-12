@@ -5,6 +5,7 @@ export type Entry = {
   id: string
   role: 'user' | 'assistant' | 'action' | 'error' | 'notice'
   text: string
+  reasoning?: string
   images?: string[]
   detail?: string
   version?: string

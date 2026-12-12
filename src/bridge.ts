@@ -3,13 +3,14 @@ import type { ViewerCommand, ViewerEvent } from './viewer-protocol.ts'
 export type FrameState = Extract<ViewerEvent, { type: 'state' }>
 type Receipt = Extract<ViewerEvent, { type: 'loaded' }>
 type Reply = Receipt | Extract<ViewerEvent, { type: 'capture' }>
-const initial: FrameState = { type: 'state', playing: false, tick: 0, duration: 0, fps: 0, count: 0, mode: '' }
+const initial: FrameState = { type: 'state', id: 0, playing: false, tick: 0, duration: 0, fps: 0, count: 0, mode: '' }
 
 export class ViewerBridge {
   private frame: HTMLIFrameElement | null = null
   private connected = false
   private sequence = 0
-  private source = ''
+  private active: Extract<ViewerCommand, {type: 'load'}> = { type: 'load', source: '', reset: true, id: 0 }
+  private failure?: string
   private state = initial
   private queue = new Map<number, (reply?: Reply) => void>()
   private listeners = new Set<() => void>()
@@ -32,17 +33,23 @@ export class ViewerBridge {
       this.send({ type: 'speed', value: this.options.speed })
       this.send({ type: 'grid', value: this.options.grid })
       this.send({ type: 'loop', value: this.options.loop })
-      this.send({ type: 'load', source: this.source, reset: true, id: this.sequence })
+      this.send(this.active)
     } else if (data.type === 'state') {
+      if (data.id !== this.active.id) return
       this.state = data
       for (const fn of this.listeners) fn()
     } else if (data.type === 'loaded' || data.type === 'capture') {
+      if (data.type === 'loaded' && data.id === this.active.id) this.failure = data.error
       this.queue.get(data.id)?.(data)
     }
   }
 
   send = (command: ViewerCommand) => {
-    if (command.type === 'load') this.source = command.source
+    if (command.type === 'load' && command.id !== this.active.id) {
+      this.queue.get(this.active.id)?.()
+      this.active = command
+      this.failure = undefined
+    }
     if (command.type === 'grid' || command.type === 'loop' || command.type === 'speed')
       this.options = { ...this.options, [command.type]: command.value }
     if (this.connected) this.frame?.contentWindow?.postMessage(command, location.origin)
@@ -59,16 +66,23 @@ export class ViewerBridge {
         this.queue.delete(command.id)
         resolve(reply)
       }
-      const timer = setTimeout(finish, 12_000)
+      const timer = setTimeout(finish, command.type === 'load' ? 30_000 : 12_000)
       this.queue.set(command.id, finish)
       this.send(command)
     })
   }
 
+  diagnostic(source: string) {
+    if (source !== this.active.source) return
+    return this.failure || (this.state.id === this.active.id ? this.state.error : undefined)
+  }
+
   async validate(source: string, reset: boolean) {
-    const result = await this.request({ type: 'load', source, reset, id: ++this.sequence })
-    if (result?.type === 'loaded') return result
-    return { error: '预览未响应，请稍后再试', duration: 0, count: 0 }
+    const id = ++this.sequence
+    const result = await this.request({ type: 'load', source, reset, id, verify: true })
+    if (id !== this.active.id) return { error: '代码已更新，校验取消', duration: 0, count: 0 }
+    if (result?.type === 'loaded' && (result.error || result.checked === Math.ceil(result.duration) + 1)) return result
+    return { error: '未收到完整校验结果，请重新校验', duration: 0, count: 0 }
   }
 
   async capture() {

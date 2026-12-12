@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
 import { change, configure, currentProject, flash, open, send, stop, switchProject, useWorkspace } from './workspace.ts'
@@ -6,6 +6,7 @@ import { type Entry, message, modelLabel } from './types.ts'
 import { Icon, number } from './ui.tsx'
 import { DockButton } from './Dock.tsx'
 import { totals } from './Dialogs.tsx'
+import './reasoning.css'
 
 const prompts = [
   [Palette, '把星环改成日落配色', '把当前星环改成琥珀橙到玫瑰粉的日落渐变，保留运动轨迹。', '日落配色'],
@@ -43,12 +44,28 @@ function Welcome({ choose }: { choose(text: string): void }) {
   </div>
 }
 
+function Reasoning({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
+  const id = useId()
+  useLayoutEffect(() => {
+    if (expanded) panel.current?.scrollIntoView({ block: 'nearest' })
+  }, [expanded])
+  return <div className="reasoning" ref={panel}>
+    <button type="button" className="reasoning-toggle" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
+      <ChevronDown aria-hidden="true"/>{expanded ? '收起思维链' : '展开思维链'}
+    </button>
+    <div className="reasoning-text" id={id} hidden={!expanded} tabIndex={expanded ? 0 : undefined}>{expanded && text}</div>
+  </div>
+}
+
 const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string }) {
-  const { role, text, images, detail, model, version } = entry
+  const { role, text, images, detail, model, reasoning, version } = entry
   if (role === 'user') return <div className="user-bubble">
     {images?.map((url,i) => <img src={url} key={i} alt="参考图"/>)}{text}</div>
   if (role === 'assistant') return <div className="answer">
     <div className="answer-name" title={model}><Sparkles/> {label || 'ParticleAgent'}</div>
+    {reasoning && <Reasoning text={reasoning}/>}
     <Markdown skipHtml components={{ img: () => null, a: ({children}) => <span>{children}</span> }}>{text}</Markdown>
   </div>
   return <div className={'event ' + role}>
@@ -95,6 +112,7 @@ export function Chat() {
   const input = useRef<HTMLTextAreaElement>(null)
   const attach = useRef<HTMLInputElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
+  const working = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const pending = !!draft.trim() || !!images.length
   const model = settings.models.find(m => m.id === settings.current)
@@ -102,7 +120,10 @@ export function Chat() {
   const last = usage.at(-1)
   useEffect(() => {
     const elem = scroll.current!
-    if (follow.current) elem.scrollTop = elem.scrollHeight
+    if (!follow.current) return
+    const toggle = working.current?.querySelector('.reasoning-toggle[aria-expanded="true"]')
+    const top = toggle ? elem.scrollTop + toggle.getBoundingClientRect().top - elem.getBoundingClientRect().top : elem.scrollHeight
+    elem.scrollTop = top
   }, [stream, entries])
   useEffect(() => {
     const el = input.current!
@@ -144,7 +165,8 @@ export function Chat() {
     }}>
       {!entries.length && <Welcome choose={draft => { change({ draft }); input.current?.focus() }}/>}
       {entries.map(entry => <Row key={entry.id} entry={entry} label={entry.model && modelLabel(settings, entry.model)}/>)}
-      {stream && <div className="working">
+      {stream && <div className="working" ref={working}>
+        {stream.reasoning && <Reasoning text={stream.reasoning}/>}
         {stream.text && <div className="answer">{stream.text}</div>}
         <div className="event"><LoaderCircle className="spin"/>{stream.action || '正在思考…'}</div>
         {stream.code && <pre>{stream.code.slice(-240)}</pre>}

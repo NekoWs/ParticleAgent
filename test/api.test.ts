@@ -129,12 +129,36 @@ test('reads JSON assistant messages and estimates missing usage', async (t) => {
     new AbortController().signal,
     (delta) => seen.push(delta),
   )
-  assert.deepEqual(seen, [{ text: '你好', calls: [] }])
+  assert.deepEqual(seen, [{ text: '你好', calls: [], reasoning: '方案' }])
+  assert.equal(result.reasoning, '方案')
   assert.equal(result.finish, 'stop')
   assert.ok(result.usage.input > 0)
   assert.equal(result.usage.output, 4)
   assert.equal(result.usage.reasoning, 2)
   assert.equal(result.usage.estimated, true)
+})
+
+test('streams explicit reasoning fields independently from the answer', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(init.body)).messages, messages)
+    return byteStream(
+      event(choice({ reasoning_details: [{ text: '其他元数据' }] })) +
+      event(choice({ reasoning_content: '先看' })) +
+      event(choice({ reasoning_content: '', reasoning: [{ text: '轨迹' }] })) +
+      event(choice({ content: '<think>正文标记</think>答案' }, 'stop')) +
+      'data: [DONE]\r\n\r\n',
+      3,
+    )
+  })
+  const seen: Delta[] = []
+  const output = await complete(connection, model, messages, [], new AbortController().signal, (delta) => seen.push(delta))
+  assert.deepEqual(seen, [
+    { text: '', calls: [], reasoning: '先看' },
+    { text: '', calls: [], reasoning: '先看轨迹' },
+    { text: '<think>正文标记</think>答案', calls: [], reasoning: '先看轨迹' },
+  ])
+  assert.equal(output.reasoning, '先看轨迹')
+  assert.equal(output.text, '<think>正文标记</think>答案')
 })
 
 test('measures JSON throughput over the full request duration', async (t) => {

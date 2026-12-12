@@ -1,0 +1,55 @@
+.conversation {
+  container-type: size;
+}
+
+.reasoning {
+  position: relative;
+  margin-bottom: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.reasoning-toggle {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  min-height: 36px;
+  justify-content: start;
+  padding: 0 10px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.reasoning-toggle:hover:not(:disabled) {
+  background: var(--edge);
+}
+
+.reasoning-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.reasoning-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.reasoning-text {
+  max-height: min(16rem, 38cqh);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 8px 11px 10px;
+  border-top: 1px solid var(--edge);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reasoning-text:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}

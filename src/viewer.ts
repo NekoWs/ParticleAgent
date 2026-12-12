@@ -11,6 +11,7 @@ import { EMPTY_FRAME, type Frame, type Preview } from 'particle-viewer/src/previ
 import { Viewport } from 'particle-viewer/src/preview/viewport.ts';
 import { Timeline } from 'particle-viewer/src/ui/timeline.ts';
 import type { ViewerCommand, ViewerEvent } from './viewer-protocol.ts';
+import { checkTimeline, formulaHint, outputError } from './validation.ts';
 
 type LoadCommand = Extract<ViewerCommand, { type: 'load' }>;
 type PlaybackState = Extract<ViewerEvent, { type: 'state' }>;
@@ -26,6 +27,9 @@ let preview: Preview | undefined;
 let frame = EMPTY_FRAME;
 let displayedTick = 0;
 let activeSource = '';
+let activeId = 0;
+let hint: string | undefined;
+let runtimeError: string | undefined;
 let waitingLoad: LoadCommand | undefined;
 let pointAssetChanged = false;
 let hasCamera = false;
@@ -61,8 +65,35 @@ function diagnostic(error: unknown, source: string) {
   return locatedDiagnosticText(new CommandIssue('issue.internal', source.length), source);
 }
 
+async function verify({ id, source }: LoadCommand, duration: number, count: number) {
+  const current = () => activeId === id;
+  let checked = 0;
+  try {
+    const missing = await assets.prepareActive();
+    if (!current()) return;
+    if (missing.length) assetError = t('textures.missing', { name: missing.join(', ') });
+    if (!runtimeError && !assetError) {
+      // Worker playback and the checker must not share mutable simulation state.
+      const { command, issue } = parseCommand(source);
+      if (issue) throw issue;
+      if (!command || !source.trim()) throw new CommandIssue('issue.empty', 0);
+      const simulation = createPreview(command, loadPoints);
+      const result = await checkTimeline(simulation, current, e => diagnostic(e, source), hint);
+      if (!current()) return;
+      checked = result.checked;
+      runtimeError = result.error ?? runtimeError;
+    }
+  } catch (error) {
+    if (!current()) return;
+    runtimeError = diagnostic(error, source);
+  }
+  reply({ type: 'loaded', id, duration, count, checked, error: runtimeError ?? frameError ?? assetError });
+}
+
 function load(request: LoadCommand) {
   const { id, source, reset } = request;
+  activeId = id;
+  runtimeError = undefined;
   waitingLoad = undefined;
   if (!viewport) {
     reply({ type: 'loaded', id, duration: 0, count: 0, error: unavailable });
@@ -70,7 +101,7 @@ function load(request: LoadCommand) {
   }
 
   try {
-    const { command, issue } = parseCommand(source);
+    const { command, issue, formulas } = parseCommand(source);
     if (issue && issue.key !== 'issue.empty') throw issue;
     const next = command ? createPreview(command, loadPoints) : undefined;
     const first = next?.frame(0) ?? EMPTY_FRAME;
@@ -99,6 +130,8 @@ function load(request: LoadCommand) {
     }
     preview = next;
     activeSource = source;
+    hint = formulaHint(source, formulas);
+    runtimeError = outputError(first, 0, hint);
     frame = first;
     displayedTick = 0;
     seekPending = false;
@@ -109,7 +142,8 @@ function load(request: LoadCommand) {
     if (next?.reloadTextures) assets.reload();
     viewport.setFrame(frame);
     buffer?.prepare(0);
-    reply({ type: 'loaded', id, duration: player.duration, count: frame.count });
+    if (request.verify) void verify(request, player.duration, first.count);
+    else reply({ type: 'loaded', id, duration: player.duration, count: first.count, error: runtimeError });
   } catch (error) {
     loadError = diagnostic(error, source);
     if (error instanceof CommandIssue && error.key === 'issue.pointLoading') {
@@ -129,11 +163,13 @@ function updateFrame() {
     if (seekPending && preview?.prepareFrame?.(player.frame, performance.now() + 8) === false) return;
     frame = preview?.frame(player.frame) ?? EMPTY_FRAME;
     displayedTick = player.frame;
+    runtimeError ??= outputError(frame, displayedTick, hint);
     frameError = undefined;
     viewport?.setFrame(frame);
     buffer?.prepare(displayedTick);
   } catch (error) {
     frameError = diagnostic(error, activeSource);
+    runtimeError ??= frameError;
     player.seek(displayedTick);
   }
   seekPending = false;
@@ -167,7 +203,8 @@ function isCommand(data: unknown): data is ViewerCommand {
   const message = data as Record<string, unknown>;
   switch (message.type) {
     case 'load': return Number.isSafeInteger(message.id) && typeof message.source === 'string' &&
-      message.source.length <= 1_048_576 && typeof message.reset === 'boolean';
+      message.source.length <= 1_048_576 && typeof message.reset === 'boolean' &&
+      (message.verify === undefined || typeof message.verify === 'boolean');
     case 'grid':
     case 'loop': return typeof message.value === 'boolean';
     case 'play':
@@ -214,16 +251,12 @@ let lastState: PlaybackState | undefined;
 
 function report(time: number) {
   if (parent === window || time - lastReport < 1000 / 15) return;
-  const output = frame.nonFinite;
-  const outputError = output && t('viewport.particleOutput', {
-    nan: output.nan, inf: output.positiveInfinity + output.negativeInfinity,
-  }) + (output.floatOverflow ? t('viewport.particleOutputOverflow', { count: output.floatOverflow }) : '');
   const state: PlaybackState = {
-    type: 'state', tick: displayedTick, duration: player.duration, count: frame.count,
+    type: 'state', id: activeId, tick: displayedTick, duration: player.duration, count: frame.count,
     playing: player.playing, fps, mode: viewport?.mode ?? '',
-    error: unavailable ?? loadError ?? frameError ?? assetError ?? outputError,
+    error: unavailable ?? loadError ?? runtimeError ?? frameError ?? assetError,
   };
-  if (lastState && state.tick === lastState.tick && state.duration === lastState.duration &&
+  if (lastState && state.id === lastState.id && state.tick === lastState.tick && state.duration === lastState.duration &&
       state.count === lastState.count && state.playing === lastState.playing && state.fps === lastState.fps &&
       state.mode === lastState.mode && state.error === lastState.error) return;
   lastReport = time;
@@ -259,7 +292,12 @@ function render(time: number) {
     player.seek(0, true);
     updateFrame();
   }
-  viewport?.render(dt);
+  try {
+    viewport?.render(dt);
+  } catch (error) {
+    runtimeError ??= diagnostic(error, activeSource);
+    player.playing = false;
+  }
   report(time);
   requestAnimationFrame(render);
 }

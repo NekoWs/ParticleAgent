@@ -10,7 +10,7 @@ export let localModel: string | undefined
 const configKey = 'pa.settings'
 type Index = Pick<Project, 'id' | 'title' | 'updated'> & { usage: RecordUsage[] }
 export type Modal = 'settings' | 'history' | 'versions' | 'skills' | 'usage' | 'project'
-export type Stream = { text: string; action: string; code: string }
+export type Stream = { text: string; action: string; code: string; reasoning?: string }
 
 function create(title: string, source: string): Project {
   return { id: uid(), title, source, updated: Date.now(), draft: '', entries: [], images: [], usage: [],
@@ -97,7 +97,9 @@ function persist() {
   }).catch(() => update({ saving: false, failure: true }))
 }
 
+let revision = 0
 export function change(fields: Partial<Project>, immediately = false) {
+  if (fields.source !== undefined && fields.source !== state.project.source) revision++
   update({ project: { ...state.project, ...fields, updated: Date.now() }, saving: true })
   ++saveNumber
   clearTimeout(saveTimer)
@@ -128,7 +130,7 @@ export function checkpoint(title: string) {
 export function edit(source: string) {
   change({ source })
   clearTimeout(editTimer)
-  editTimer = window.setTimeout(() => viewer.show(source), 165)
+  editTimer = window.setTimeout(() => { editTimer = 0; viewer.show(source) }, 165)
   clearTimeout(snapshotTimer)
   snapshotTimer = window.setTimeout(() => checkpoint('手动编辑'), 1600)
 }
@@ -136,6 +138,7 @@ export function edit(source: string) {
 export function replaceSource(source: string, title: string) {
   if (run) stop()
   clearTimeout(editTimer)
+  editTimer = 0
   checkpoint('手动编辑')
   change({ source })
   checkpoint(title)
@@ -143,14 +146,20 @@ export function replaceSource(source: string, title: string) {
   open()
 }
 
+let switchNumber = 0
 export async function switchProject(id?: string) {
-  if (run) stop()
-  clearTimeout(editTimer)
-  checkpoint('手动编辑')
-  if (state.saving) persist()
+  const requested = ++switchNumber
+  if (id === state.project.id) return open()
   try {
     const project = id ? await readProject(id) : create('新对话', '')
+    if (requested !== switchNumber) return
     if (!project) throw new Error('未找到本地对话')
+    if (run) stop()
+    clearTimeout(editTimer)
+    editTimer = 0
+    checkpoint('手动编辑')
+    if (state.saving) persist()
+    revision++
     update({ project, modal: undefined })
     viewer.show(project.source, true)
     if (id) await activate(id)
@@ -163,7 +172,7 @@ export function stop(interject = false) {
   const old = run
   run = undefined
   old.abort()
-  if (state.stream?.text) append({ role: 'assistant', text: state.stream.text, model: state.settings.current })
+  if (state.stream?.text || state.stream?.reasoning) append({ role: 'assistant', text: state.stream.text, reasoning: state.stream.reasoning, model: state.settings.current })
   update({ stream: undefined })
   viewer.show(state.project.source)
   checkpoint('中断时的进度')
@@ -179,7 +188,9 @@ export async function send() {
   if (!model || (!config.local && !config.baseUrl)) return open('settings')
   if (images.length && !model.vision) return flash('请在模型设置中启用图片输入')
   if (run) stop(true)
+  if (editTimer) viewer.show(state.project.source)
   clearTimeout(editTimer)
+  editTimer = 0
   checkpoint('手动编辑')
   const controller = new AbortController()
   run = controller
@@ -193,28 +204,37 @@ export async function send() {
   try {
     const result = await runAgent(connection, model, project.entries, user, {
       source: () => state.project.source,
+      revision: () => revision,
+      diagnostic: code => viewer.diagnostic(code),
+      validate: code => viewer.validate(code, false),
       preview: code => viewer.show(code, true),
       capture: () => viewer.capture(),
       apply(code, reset) {
         clearTimeout(editTimer)
+        editTimer = 0
         checkpoint('手动编辑')
         change({ source: code })
-        checkpoint('Agent 修改')
+        checkpoint('Agent 草稿')
         return viewer.validate(code, reset)
       },
       entry: append,
-      stream: (text, action, code) => update({ stream: { text, action, code } }),
+      stream: (text, action, code, reasoning) => update({ stream: { text, action, code, reasoning } }),
       usage(value, partial) {
         const record = { ...value, partial, model: model.id, at: Date.now() }
         if (state.project.id === project.id) change({ usage: [...state.project.usage, record] })
         else void saveProject(project, record).then(({ index }) => update({ projects: index })).catch(() => update({ failure: true }))
       },
     }, controller.signal)
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || state.project.id !== project.id) return
     if (result.wrote) {
-      const version = checkpoint('Agent 修改')
-      append({ role: result.error ? 'error' : 'notice', text: result.error ? '已保留草稿，预览未通过' : '已提交修改', version })
-    }
+      const version = state.project.versions.at(-1)
+      if (result.error) {
+        append({ role: 'error', text: '未提交，已保留草稿', detail: result.error, version: version?.id })
+      } else if (version?.source === state.project.source && version.title === 'Agent 草稿') {
+        change({ versions: [...state.project.versions.slice(0, -1), { ...version, title: 'Agent 修改' }] })
+        append({ role: 'notice', text: '已提交修改', version: version.id })
+      }
+    } else if (result.error) append({ role: 'error', text: '未通过校验', detail: result.error })
   } catch (e) {
     if (!controller.signal.aborted) append({ role: 'error', text: message(e) })
   } finally {

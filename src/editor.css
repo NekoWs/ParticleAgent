@@ -1,24 +1,3 @@
 .code-drawer { height: 43%; min-height: 90px; border-top: 1px solid var(--edge); display: flex; flex-direction: column; }
 .code-head { display: flex; gap: 4px; padding: 5px 10px 5px 16px; align-items: center; font: 12px var(--mono); color: var(--muted); border-bottom: 1px solid var(--edge); }
-.editor { flex: 1; min-height: 0; }
-.editor .cm-editor { height: 100%; min-width: 0; font-size: 13px; background: #13151b; outline: none; }
-.editor .cm-editor .cm-scroller { font-family: var(--mono); overflow: auto; line-height: 1.65; }
-.editor .cm-content { caret-color: var(--accent); color: #bac0ce; padding: 10px 0; }
-.editor .cm-line { padding: 0 12px 0 8px; }
-.editor .cm-editor .cm-gutters { background: #15171e; color: #70798d; min-width: 34px; border-right-color: #232631; }
-.editor .cm-editor .cm-selectionBackground { background: #38402d; }
-.syntax-keyword { color: #c4cad5; }
-.syntax-value, .syntax-variable, .syntax-color { color: #72e4df; }
-.syntax-number { color: #f7db81; }
-.syntax-string { color: var(--accent); }
-.syntax-function { color: #d8a1f2; }
-.syntax-operator { color: white; }
-.syntax-error { color: #ff8080; text-decoration: underline wavy; }
-body .cm-tooltip { z-index: 50; background: #20232c; border: 1px solid #393c49; box-shadow: 0 5px 15px #0007; color: var(--text); border-radius: 7px; overflow: hidden; font: 12px/1.65 var(--mono); max-width: min(400px, 90vw); }
-.cm-tooltip .cm-completionLabel { overflow: hidden; text-overflow: ellipsis; }
-.cm-tooltip svg { display: inline; margin-right: 7px; vertical-align: middle; }
-.cm-tooltip ul[role=listbox] > li[role=option] { padding: 5px 9px; }
-.cm-tooltip ul[role=listbox] > li[aria-selected] { background: #343849; color: var(--accent); }
-.cm-tooltip.cm-tooltip-hover, .cm-tooltip.command-argument-hint, .cm-tooltip.cm-completionInfo { padding: 8px 11px; }
-.cm-tooltip .cm-completionDetail { font: 12px sans-serif; color: var(--muted); }
-.cm-tooltip.tooltip-exiting { display: none; }
+.editor { flex: 1; min-height: 0; --particle-editor-font: var(--mono); }

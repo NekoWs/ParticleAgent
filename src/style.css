@@ -134,7 +134,9 @@ textarea::placeholder, input::placeholder { color: #8b92a2; }
 .hud > span:last-child { border-left: 1px solid #393e50; padding-left: 12px; }
 .watermark { bottom: 16px; left: 18px; font-size: 12px; font-weight: 600; color: #8993ae8f; letter-spacing: -.22px; }
 .stage-label { inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); gap: 8px; }
-.diagnostic { bottom: 12px; left: 12px; max-width: calc(100% - 24px); padding: 8px 11px; background: #40292cf2; border: 1px solid #704143; color: #ffbab5; border-radius: 7px; font-size: 13px; overflow-wrap: anywhere; }
+.diagnostic { bottom: 12px; left: 12px; max-width: calc(100% - 24px); padding: 8px 11px; background: #40292cf2; border: 1px solid #704143; color: #ffbab5; border-radius: 7px; font-size: 13px; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.diagnostic span { max-height: 24vh; overflow-y: auto; pointer-events: auto; user-select: text; }
+.diagnostic button { pointer-events: auto; color: var(--accent); }
 .transport { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--edge); min-height: 62px; padding: 10px 15px; }
 .transport time { color: #d7d9e3; font: 12px var(--mono); margin: 0 7px; }
 .transport .end { color: var(--muted); }
