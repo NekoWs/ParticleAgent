@@ -96,12 +96,16 @@ function longestSimilarLayout(frames: Pixels[], times: number[]) {
   return longest
 }
 
-export function summarizeFilmstrip(frames: Pixels[], times: number[]) {
+export function summarizeFilmstrip(frames: Pixels[], times: number[], unitsPerPixel?: number) {
   if (frames.length !== times.length) return ''
   const findings: string[] = []
   for (const flag of ['faint', 'small', 'white', 'edge'] as const) {
     const group = eventTimes(frames, times, flag)
     if (group) findings.push(t(`filmstrip.${flag}`, { times: group }))
+  }
+  if (unitsPerPixel && unitsPerPixel > 0 && Number.isFinite(unitsPerPixel) &&
+      frames.filter(f => f.small || f.faint).length >= Math.max(2, frames.length / 2)) {
+    findings.push(t('filmstrip.scale', {size:Number((2 * unitsPerPixel).toPrecision(2))}))
   }
   const still = longestSimilarLayout(frames, times)
   if (still) findings.push(t('filmstrip.still', { times: range(still.start, still.end) }))
@@ -136,7 +140,7 @@ export async function measureFilmstrip(strip: Filmstrip): Promise<string> {
         frames.push(measureFramePixels(width, height, pixels.data))
       }
     }
-    return summarizeFilmstrip(frames, times)
+    return summarizeFilmstrip(frames, times, strip.unitsPerPixel)
   } catch {
     return ''
   }

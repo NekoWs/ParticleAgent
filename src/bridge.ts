@@ -132,12 +132,12 @@ export class ViewerBridge {
   }
 
   async filmstrip(options: FilmstripOptions, source = this.active.source, signal?: AbortSignal): Promise<Filmstrip> {
-    const {images, times, view} = await this.take(options, source, signal)
+    const {images, times, view, unitsPerPixel} = await this.take(options, source, signal)
     if (!images?.length || !times || times.length !== options.frames ||
         images.some(url => !url.startsWith('data:image/jpeg;base64,')) ||
         times.some((time, index) => !Number.isFinite(time) || time < 0 || (index && time < times[index - 1])))
       throw new Error(t('capture.incomplete'))
-    return {images, times, ...(view ? {view} : {})}
+    return {images, times, ...(view ? {view} : {}), ...(unitsPerPixel ? {unitsPerPixel} : {})}
   }
 }
 

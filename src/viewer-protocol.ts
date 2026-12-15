@@ -7,7 +7,7 @@ export type ShareImage = OutputSize & { blob: Blob; omittedVisualCode: boolean }
 export const maxFilmstripFrames = 30
 export const defaultFilmstripFrames = 8
 export type FilmstripOptions = { frames: number; inspect?: boolean; sampleTimes?: number[]; moments?: number[]; start?: number; end?: number }
-export type Filmstrip = { images: string[]; times: number[]; view?: string }
+export type Filmstrip = { images: string[]; times: number[]; view?: string; unitsPerPixel?: number }
 
 export type ViewerCommand =
   | { type: 'language'; value: import('./i18n.ts').Language }
@@ -25,4 +25,4 @@ export type ViewerEvent =
   | { type: 'loaded'; id: number; error?: string; warning?: string; review?: string; moments?: number[]; timedOut?: boolean; duration: number; count: number; checked?: number }
   | { type: 'state'; id: number; tick: number; duration: number; count: number; playing: boolean; fps: number; mode: string; error?: string; shareable?: boolean }
   | { type: 'share'; id: number; image?: ShareImage; error?: string }
-  | { type: 'capture'; id: number; image?: string; images?: string[]; times?: number[]; view?: string; error?: string };
+  | { type: 'capture'; id: number; image?: string; images?: string[]; times?: number[]; view?: string; unitsPerPixel?: number; error?: string };

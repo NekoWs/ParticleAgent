@@ -41,6 +41,15 @@ test('recognizes a small saturated accent, broad near-white light, and edge cont
   assert.equal(atEdge.white, false)
 })
 
+test('calibrates a thin stroke against the target plane only when footage stays faint or tiny', () => {
+  const speck = frame([156,102,169,120,[38,90,240]])
+  const normal = frame([75,70,190,168,[128,150,240]])
+  const times = [1,2,3]
+  assert.match(summarizeFilmstrip([speck,normal,speck],times,.0273), /0\.055/)
+  assert.doesNotMatch(summarizeFilmstrip([speck,normal,normal],times,.0273), /0\.055/)
+  assert.doesNotMatch(summarizeFilmstrip([speck,speck,speck],times,Infinity), /Infinity/)
+})
+
 test('does not call a narrow bright stroke small when it spans the frame', () => {
   const stroke = frame([27, 115, 287, 117, [158, 210, 210]])
   assert.equal(stroke.small, false)

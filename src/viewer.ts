@@ -441,10 +441,15 @@ async function captureFrame({ id, timeline, frames, start, end, moments, sampleT
       else times = captureTimes(duration, frames, start, end);
       const ratio = Math.min(1, (frames === undefined ? 480 : 420) / Math.max(view.width, view.height));
       const size = { width: Math.max(1, Math.round(view.width * ratio)), height: Math.max(1, Math.round(view.height * ratio)) };
-      const pose = [size.width, size.height, ...viewport.cameraPose()].map(n => n.toFixed(3)).join(',');
+      const camera = viewport.cameraPose();
+      const pose = [size.width, size.height, ...camera].map(n => n.toFixed(3)).join(',');
+      const [x,y,z,tx,ty,tz,fov] = camera;
+      // Match captureView's vertical FOV adjustment for aspect rounding.
+      const height = Math.min(size.height, size.width * view.height / view.width);
+      const unitsPerPixel = 2 * Math.hypot(x-tx, y-ty, z-tz) * Math.tan(fov * Math.PI / 360) / height;
       const images = await captureTimeline(viewport, source, current, size, times, frames !== undefined, inspect);
       if (!current()) throw new Error(label('capture.changed'));
-      if (frames !== undefined) reply({ type: 'capture', id, images, times, view: pose });
+      if (frames !== undefined) reply({ type: 'capture', id, images, times, ...(inspect ? {} : {view:pose, unitsPerPixel}) });
       else reply({ type: 'capture', id, image: images[0] });
       return;
     }

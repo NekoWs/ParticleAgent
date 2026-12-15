@@ -32,7 +32,8 @@ try {
         const before = await photo()
         const sheet = await viewer.filmstrip({frames:1, start:inspect, inspect:true}, code)
         const after = await photo()
-        if (!before.view || before.view !== after.view || sheet.times[0] !== inspect ||
+        if (!before.view || before.view !== after.view || !(before.unitsPerPixel > 0) ||
+            before.unitsPerPixel !== after.unitsPerPixel || sheet.unitsPerPixel || sheet.times[0] !== inspect ||
             sheet.images.length !== 1 || sheet.images[0] === before.images[0])
           throw new Error('Incorrect inspection or changed camera')
         return { ...check, ...sheet }
