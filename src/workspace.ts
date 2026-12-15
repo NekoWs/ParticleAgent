@@ -93,10 +93,19 @@ export async function initialize() {
   } catch {
     state = { settings: config, projects: [], project: create('project.default', initialCode), failure: true }
   }
-  viewer.show(state.project.source, true)
+  showProject(state.project)
   if (!state.projects.some(p => p.id === state.project.id)) persist()
   window.addEventListener('pagehide', () => { if (state.saving) persist() })
   document.addEventListener('visibilitychange', () => { if (document.hidden && state.saving) persist() })
+}
+
+function showProject(project: Project) {
+  const last = project.versions.at(-1)
+  // Rebuild the same trajectory framing on return. The source stays
+  // portable and contains no injected camera commands.
+  if (last && last.source === project.source && matchesLabel(last.title, 'project.edit'))
+    void viewer.validate(project.source, true, true)
+  else viewer.show(project.source, true)
 }
 
 function persist() {
@@ -199,7 +208,7 @@ export async function switchProject(id?: string) {
     if (state.saving) persist()
     revision++
     update({ project, modal: undefined })
-    viewer.show(project.source, true)
+    showProject(project)
     if (id) await activate(id)
     else persist()
   } catch (e) { flash(message(e)) }

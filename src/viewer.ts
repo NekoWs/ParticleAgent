@@ -49,6 +49,7 @@ let waitingLoad: LoadCommand | undefined;
 let pointAssetChanged = false;
 let hasCamera = false;
 let cameraInput = 0;
+let automaticShot: number | undefined;
 host.addEventListener('pointerdown', () => cameraInput++);
 host.addEventListener('wheel', () => cameraInput++, { passive: true });
 let seekPending = false;
@@ -154,18 +155,18 @@ async function verify({ id, source, audit, camera, reset }: LoadCommand, command
           warning = emptyOutputWarning(command, duration, count, result.transparent);
           review = result.review;
           moments = result.moments;
-          // At t=0 an emitter can have just one particle at its origin. Use
-          // the measured trajectory, unless a shot or user navigation owns the view.
-          if ((reset || fitMotion) && !camera && preview && !preview.camera && startCameraInput === cameraInput && result.bounds?.length) {
-            // Initially hidden, extrapolated particles can lie billions of
-            // blocks away. Only replace gross outliers, never a normal shot.
+          // An opening pose can occupy a small corner of the full animation.
+          // Follow the complete visible trajectory only while the user has
+          // not orbited, zoomed or selected a shot since the initial fit.
+          const follow = audit && automaticShot === cameraInput;
+          if ((reset || fitMotion || follow) && !camera && preview && !preview.camera &&
+              startCameraInput === cameraInput && result.bounds?.length) {
             const visible = { ...preview, bounds: result.bounds };
             const box = sceneBounds(visible);
-            // Studio has samples from every tick, so even moderate outliers
-            // can be removed without dropping a brief excursion between shots.
-            const tolerance = audit ? 1.8 : 12;
-            const oversized = span(sceneBounds(preview, first)) > tolerance * Math.max(2, span(box));
-            if (oversized && viewport) {
+            // Quick validation only samples a few frames. Prefer that box
+            // to the original framing only for extreme invisible outliers.
+            const fitVisible = follow || span(sceneBounds(preview, first)) > 12 * Math.max(2, span(box));
+            if (fitVisible && viewport) {
               // Capture can start in the same tick. Snap to the visible
               // volume, otherwise the first review sees an unfinished pan.
               const center = box.getCenter(box.min.clone());
@@ -178,7 +179,7 @@ async function verify({ id, source, audit, camera, reset }: LoadCommand, command
             } else if (fitMotion) {
               viewport?.setPreview({ ...preview, bounds: [...preview.bounds, ...result.bounds] }, true, first);
             }
-            if (fitMotion || oversized) viewport?.setFrame(frame);
+            if (fitMotion || fitVisible) viewport?.setFrame(frame);
           }
         }
       }
@@ -208,6 +209,7 @@ function load(request: LoadCommand) {
     const first = next?.frame(0) ?? EMPTY_FRAME;
 
     // Commit the new model only after its initial frame has evaluated successfully.
+    if (reset) automaticShot = request.audit && !request.camera && !next?.camera ? cameraInput : undefined;
     const cameraChanged = next?.camera && JSON.stringify(next.camera) !== JSON.stringify(preview?.camera);
     const fitMotion = (reset || !preview) && (command?.kind === 'emitter' || first.count < 2);
     // Avoid moving the grid/camera toward invisible points outside PV's
