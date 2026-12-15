@@ -4,44 +4,32 @@
 
 .reasoning {
   position: relative;
-  margin-bottom: 6px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: var(--raised);
 }
 
 .reasoning-toggle {
   position: sticky;
   top: 0;
   z-index: 1;
-  width: 100%;
-  min-height: 36px;
-  justify-content: start;
-  padding: 0 10px;
-  background: var(--raised);
+  min-height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  background: var(--surface);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+  gap: 6px;
 }
 
-.reasoning-toggle:hover:not(:disabled) {
-  background: var(--edge);
-}
-
-.reasoning-toggle svg {
-  width: 14px;
-  height: 14px;
-}
-
-.reasoning-toggle[aria-expanded='true'] svg {
-  transform: rotate(180deg);
-}
+.reasoning-toggle svg { width: 14px; height: 14px; }
+.reasoning-toggle svg:last-child { transform: rotate(-90deg); transition: transform .15s; color: var(--dim); }
+.reasoning-toggle[aria-expanded='true'] svg:last-child { transform: rotate(0deg); }
 
 .reasoning-text {
   max-height: min(16rem, 38cqh);
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 8px 11px 10px;
-  border-top: 1px solid var(--edge);
+  margin: 4px 0 6px 7px;
+  padding: 2px 10px 2px 13px;
+  border-left: 1px solid var(--line);
   color: var(--muted);
   font-size: 13px;
   line-height: 1.65;

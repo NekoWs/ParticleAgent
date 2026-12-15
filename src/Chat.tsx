@@ -69,7 +69,8 @@ function Reasoning({ text, live = false }: { text?: string; live?: boolean }) {
   if (!visible) return null
   return <div className="reasoning" ref={panel}>
     <button type="button" className="reasoning-toggle" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
-      <ChevronDown aria-hidden="true"/>{expanded ? t('chat.hideReasoning') : t('chat.showReasoning')}
+      {live && <LoaderCircle className="spin" aria-hidden="true"/>}
+      {expanded ? t('chat.hideReasoning') : t('chat.showReasoning')}<ChevronDown aria-hidden="true"/>
     </button>
     <div className="reasoning-text" ref={content} id={id} hidden={!expanded} tabIndex={expanded ? 0 : undefined}
       onScroll={live ? e => {
@@ -98,12 +99,12 @@ function ToolNotice({ text, detail, role, images }: { text: string; detail: stri
   </div>
 }
 
-const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string; locale: ReturnType<typeof language> }) {
+const Row = memo(function Row({ entry, label, showName }: { entry: Entry; showName?: boolean; label?: string; locale: ReturnType<typeof language> }) {
   const { role, text, images, detail, model, reasoning, version } = entry
   if (role === 'user') return <div className="user-bubble">
     {images?.map((url,i) => <img src={url} key={i} alt={t('chat.reference')}/>)}{text}</div>
   if (role === 'assistant') return <div className="answer">
-    <div className="answer-name" title={model}><Sparkles/> {label || 'ParticleAgent'}</div>
+    {showName && <div className="answer-name" title={model}><Sparkles/> {label || 'ParticleAgent'}</div>}
     {reasoning && <Reasoning text={reasoning}/>}
     <Markdown skipHtml components={{ img: () => null, a: ({children}) => <span>{children}</span> }}>{text}</Markdown>
   </div>
@@ -116,7 +117,8 @@ const Row = memo(function Row({ entry, label }: { entry: Entry; label?: string; 
   </div>
 })
 
-type Turn = { id: string; entries: Entry[]; actions: Entry[] }
+type Block = { id: string; entry: Entry; showName: boolean } | { id: string; actions: Entry[] }
+type Turn = { id: string; blocks: Block[] }
 
 function isToolEntry(entry: Entry) {
   if (entry.version) return false
@@ -129,13 +131,23 @@ function isToolEntry(entry: Entry) {
 function groupTurns(entries: Entry[]): Turn[] {
   const turns: Turn[] = []
   let turn: Turn | undefined
+  let lastModel: string | undefined
   for (const entry of entries) {
     if (!turn || entry.role === 'user') {
-      turn = { id: entry.id, entries: [], actions: [] }
+      turn = { id: entry.id, blocks: [] }
+      lastModel = undefined
       turns.push(turn)
     }
-    turn.entries.push(entry)
-    if (isToolEntry(entry)) turn.actions.push(entry)
+    // Reasoning-only replies also end the preceding group.
+    const previous = turn.blocks.at(-1)
+    if (isToolEntry(entry)) {
+      if (previous && 'actions' in previous) previous.actions.push(entry)
+      else turn.blocks.push({ id: turn.id + ':' + turn.blocks.length, actions: [entry] })
+    } else {
+      const name = entry.model ?? ''
+      turn.blocks.push({ id: entry.id, entry, showName: entry.role === 'assistant' && name !== lastModel })
+      if (entry.role === 'assistant') lastModel = name
+    }
   }
   return turns
 }
@@ -156,6 +168,7 @@ function TurnActions({ actions, active, expanded, toggle }: {
       title={expanded ? t('chat.foldTurn') : text} onClick={toggle}>
       {expanded ? <ListCollapse aria-hidden="true"/> : <Glyph aria-hidden="true" className={active ? 'spin' : undefined}/>}
       <span>{expanded ? t('chat.actions', { count }) : text}</span>
+      {!expanded && count > 1 && <small className="action-count">{count}</small>}
       <ChevronDown aria-hidden="true" className="turn-actions-arrow"/>
     </button>
     <div id={id} className="turn-actions-list" hidden={!expanded}>
@@ -263,12 +276,12 @@ export function Chat() {
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem('pa.foldTools') !== 'false' } catch { return true }
   })
-  const [turnExpansion, setTurnExpansion] = useState<Record<string, boolean>>({})
+  const [groupExpansion, setGroupExpansion] = useState<Record<string, boolean>>({})
   const turns = useMemo(() => groupTurns(entries), [entries])
   function toggleTools() {
     if (compact) follow.current = false
     setCompact(!compact)
-    setTurnExpansion({})
+    setGroupExpansion({})
     try { localStorage.setItem('pa.foldTools', String(!compact)) } catch { /* Session only. */ }
   }
   const pending = !!draft.trim() || !!images.length
@@ -324,25 +337,32 @@ export function Chat() {
       {!entries.length && <Welcome choose={draft => { change({ draft }); input.current?.focus() }}/>}
       {turns.map((turn, index) => {
         const live: Stream | undefined = index === turns.length - 1 ? stream : undefined
-        const firstAction = turn.actions[0]
-        const expanded = turnExpansion[turn.id] ?? !compact
-        const actions = (firstAction || live?.action) &&
-          <TurnActions key="actions" actions={turn.actions} active={live?.action} expanded={expanded}
+        const tail = turn.blocks.at(-1)
+        const pendingReply = !!(live?.reasoning || live?.text.trim())
+        const appendToTail = tail && 'actions' in tail && !pendingReply
+        function tools(id: string, actions: Entry[], active?: string) {
+          const expanded = groupExpansion[id] ?? !compact
+          return <TurnActions key={id} actions={actions} active={active} expanded={expanded}
             toggle={() => {
               if (!expanded) follow.current = false
-              setTurnExpansion(previous => ({ ...previous, [turn.id]: !expanded }))
+              setGroupExpansion(previous => ({ ...previous, [id]: !expanded }))
             }}/>
+        }
         return <Fragment key={turn.id}>
-          {turn.entries.map(entry => isToolEntry(entry)
-            ? entry === firstAction ? actions : null
-            : <Row key={entry.id} entry={entry} locale={language()} label={entry.model && modelLabel(settings, entry.model)}/>)}
-          {!firstAction && actions}
+          {turn.blocks.map(block => 'actions' in block
+            ? tools(block.id, block.actions, appendToTail && block === tail ? live?.action : undefined)
+            : <Row key={block.id} entry={block.entry} showName={block.showName} locale={language()}
+                label={block.entry.model && modelLabel(settings, block.entry.model)}/>)}
           {live && <div className="working" ref={working}>
             <Reasoning text={live.reasoning} live/>
             {live.text && <div className="answer">{live.text}</div>}
-            {!actions && <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>{t('chat.thinking')}</div>}
+            {!live.action && !live.text && live.reasoning === undefined &&
+              <div className="event"><LoaderCircle aria-hidden="true" className="spin"/>{t('chat.thinking')}</div>}
             {live.code && <pre>{live.code.slice(-240)}</pre>}
           </div>}
+          {/* Reserve the pending reply's position so expansion survives its commit. */}
+          {live?.action && !appendToTail &&
+            tools(turn.id + ':' + (turn.blocks.length + Number(pendingReply)), [], live.action)}
         </Fragment>
       })}
     </div>

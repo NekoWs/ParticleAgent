@@ -27,7 +27,7 @@ const ring = 'pdraw particle compose ring at ~ ~2 ~ { draw circle plane xz radiu
 const broken = 'pdraw particle compose orb at ~ ~3 ~ { let p = mod(time.s, 9) / 9; let gather = ease_in_out(clamp(p / 0.5, 0, 1)); repeat 18 as band { draw curve vec3(gather, gather, gather) render points samples 260 { look { alpha = 0.42 + 0.5 * gather; size 0.082; style soft_dot; glow additive; } } } life 180; burst instanced; }'
 const late = '/pdraw draw dot at 0 0 0 then expression 20 "pos.x = (t - 100) / (t - 100)"'
 const reasoning = '检查修改范围与采样数。\n'.repeat(120)
-const liveRounds = [Promise.withResolvers(), Promise.withResolvers()]
+const liveRounds = Array.from({ length: 3 }, () => Promise.withResolvers())
 const api = createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', origin)
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -58,7 +58,8 @@ const api = createServer(async (req, res) => {
     res.flushHeaders()
     const send = (delta, finish_reason = null) =>
       res.write('data: ' + JSON.stringify({ choices: [{ delta, finish_reason }] }) + '\n\n')
-    liveRounds[last.role === 'tool' ? 1 : 0].resolve({
+    const round = last.role !== 'tool' ? 0 : lastCall === 'read' ? 1 : 2
+    liveRounds[round].resolve({
       send,
       end(delta, reason) { send(delta, reason); res.end('data: [DONE]\n\n') },
     })
@@ -312,6 +313,15 @@ try {
   await type('观察实时思考')
   const live = page.locator('.working')
   const box = live.locator('.reasoning-text')
+  const previousActions = await actions.count()
+  const readGroup = actions.nth(previousActions)
+  const validateGroup = actions.nth(previousActions + 1)
+  const expectBefore = async (earlier, later) => {
+    const next = await later.elementHandle()
+    assert.ok(await earlier.evaluate((el, sibling) =>
+      Boolean(el.compareDocumentPosition(sibling) & Node.DOCUMENT_POSITION_FOLLOWING), next))
+    await next.dispose()
+  }
   await live.getByRole('button',{name:'展开思维链'}).click()
   await live.getByText('等待模型返回思考内容…').waitFor()
   const first = await liveRounds[0].promise
@@ -322,6 +332,7 @@ try {
   first.end({tool_calls:[{index:0, id:'read-1',type:'function',function:{name:'read',arguments:'{}'}}]}, 'tool_calls')
   await live.getByText('等待模型返回思考内容…').waitFor()
   const second = await liveRounds[1].promise
+  await expectBefore(readGroup, live.locator('.reasoning-toggle'))
   second.send({reasoning:'第二轮开始\n' + reasoning})
   await box.filter({hasText:'第二轮开始'}).waitFor()
   assert.ok(!(await box.innerText()).includes('第一段'))
@@ -333,14 +344,40 @@ try {
   assert.equal(await box.evaluate(el => el.scrollTop), 0)
   await live.getByRole('button',{name:'收起思维链'}).click()
   await box.waitFor({state:'hidden'})
-  second.end({content:'已完成实时测试'}, 'stop')
+  second.send({tool_calls:[{index:0, id:'validate-2',type:'function',function:{name:'validate',arguments:'{}'}}]})
+  await expectBefore(live.locator('.reasoning-toggle'), validateGroup)
+  await validateGroup.click()
+  second.end({}, 'tool_calls')
+  const third = await liveRounds[2].promise
+  assert.equal(await validateGroup.getAttribute('aria-expanded'), 'true')
+  await validateGroup.click()
+  const historicalReasoning = page.locator('.answer .reasoning-toggle')
+  const expectTimeline = async () => {
+    const firstReasoning = historicalReasoning.nth(1)
+    const secondReasoning = historicalReasoning.nth(2)
+    await expectBefore(firstReasoning, readGroup)
+    await expectBefore(readGroup, secondReasoning)
+    await expectBefore(secondReasoning, validateGroup)
+    assert.equal(await readGroup.getAttribute('aria-expanded'), 'false')
+    assert.equal(await validateGroup.getAttribute('aria-expanded'), 'false')
+    await readGroup.click()
+    assert.equal(await readGroup.getAttribute('aria-expanded'), 'true')
+    assert.equal(await validateGroup.getAttribute('aria-expanded'), 'false')
+    await validateGroup.click()
+    await readGroup.click()
+    assert.equal(await validateGroup.getAttribute('aria-expanded'), 'true')
+    assert.equal(await readGroup.getAttribute('aria-expanded'), 'false')
+    await validateGroup.click()
+  }
+  await expectTimeline()
+  third.end({content:'已完成实时测试'}, 'stop')
   await words('已完成实时测试').waitFor()
   await live.waitFor({state:'hidden'})
   assert.equal(await page.locator('.event.action:visible').count(), 0)
   assert.equal(await page.locator('.answer .reasoning').count(), 3)
   assert.ok(!JSON.stringify(commands.at(-1)).includes('第一段，准备读取'))
   assert.ok(!JSON.stringify(commands.at(-1)).includes('data:image/jpeg'))
-  console.log('Verified action folding and live reasoning before, during and between model requests')
+  assert.equal(await actions.count(), previousActions + 2)
   await type('等待打断')
   await words('开始生成').waitFor()
   await type('改为问答')
@@ -362,6 +399,8 @@ try {
   assert.equal(await title('选择模型').innerText(), '绘星')
   assert.equal(await title('显示网格').getAttribute('aria-pressed'), 'false')
   await words('已响应插话').waitFor()
+  await expectTimeline()
+  console.log('Verified chronological reasoning and independently folded tool groups during streaming and after reload')
   await title('展开全部操作').click()
   await editNotice.waitFor()
   const other = await context.newPage()
