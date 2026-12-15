@@ -47,24 +47,45 @@ export function readPage(source: string, start = 1, column = 1, limitChars = 360
   return { from, to, content: source.slice(from, to) + more }
 }
 
-function unique(source: string, value: string) {
+// A near match is only a diagnostic. Never expand the read authorization
+// or apply an approximate replacement to a generated document.
+function nearMatch(source: string, value: string, ranges: ReadRange[]) {
+  const prefix = value.trimStart().slice(0, 120)
+  for (let size = prefix.length; size >= 7; size = Math.floor(size * .7)) {
+    const start = source.indexOf(prefix.slice(0, size))
+    if (start < 0) continue
+    if (source.indexOf(prefix.slice(0, size), start + 1) !== -1) break
+    let end = start + size
+    while (end < source.length && end - start < prefix.length && source[end] === prefix[end - start]) end++
+    const range = ranges.find(r => r.from <= start && end <= r.to)
+    if (!range) return ''
+    const from = Math.max(range.from, source.lastIndexOf('\n', start - 1) + 1, end - 95)
+    return '\n' + t('production.nearby', {
+      line:source.slice(0, from).split('\n').length, source:source.slice(from, Math.min(range.to, end + 105)),
+    })
+  }
+  return ''
+}
+
+function unique(source: string, value: string, ranges: ReadRange[], index: number, field: 'old' | 'through') {
   const at = source.indexOf(value)
-  if (at < 0) throw new Error(t('agent.patchMissing'))
-  if (at !== source.lastIndexOf(value)) throw new Error(t('agent.patchAmbiguous'))
-  return at
+  if (at >= 0 && at === source.lastIndexOf(value)) return at
+  const reason = t(at < 0 ? 'agent.patchMissing' : 'agent.patchAmbiguous')
+  const which = t('production.patch', {index:index+1, field, anchor:JSON.stringify(value.slice(0, 64))})
+  throw new Error(reason + '\n' + which + (at < 0 ? nearMatch(source, value, ranges) : ''))
 }
 
 export function patch(source: string, changes: Change[], ranges: ReadRange[]) {
   if (!ranges.length) throw new Error(t('agent.patchNeedsRead'))
   if (!Array.isArray(changes) || !changes.length || changes.length > 64) throw new Error(t('agent.patchSize'))
-  const edits = changes.map(change => {
+  const edits = changes.map((change, index) => {
     if (!change || typeof change.old !== 'string' || !change.old || typeof change.replacement !== 'string')
       throw new Error(t('agent.patchArguments'))
-    const from = unique(source, change.old)
+    const from = unique(source, change.old, ranges, index, 'old')
     let to = from + change.old.length
     if (change.through !== undefined) {
       if (typeof change.through !== 'string' || !change.through.trim()) throw new Error(t('agent.patchThroughEmpty'))
-      const last = unique(source, change.through)
+      const last = unique(source, change.through, ranges, index, 'through')
       if (last < to) throw new Error(t('agent.patchThroughOrder'))
       to = last + change.through.length
     }

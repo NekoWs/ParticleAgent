@@ -540,3 +540,176 @@ test('an evicted read cannot authorize an edit even with a newer read on the sam
   assert.deepEqual(result,{wrote:true,error:''})
   assert.equal(hooks.source(),source.replace('UNIQUE','changed'))
 })
+
+const brief: Entry = { ...user, text: '制作一场立体机械神庙特效' }
+const plan = () => call('plan', { concept:'齿轮神庙', structure:'柱子承重', beats:'从地面逐级升起' })
+
+test('studio uses actual filmstrips, sends one review observation and applies a grounded edit', async t => {
+  const { hooks, steps } = harness()
+  const document = 'unique_draft ' + 'color '.repeat(2240)
+  const requests: {messages:Message[], tools?:ReturnType<typeof modelTools>}[] = []
+  const frame = 'data:image/png;base64,reference'
+  let usage = 0
+  hooks.usage = () => { usage++ }
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    const request = JSON.parse(String(init.body))
+    requests.push(request)
+    switch (requests.length) {
+      case 1: return reply('构思', plan(), call('write', {code:'premature'}))
+      case 2: return Response.json({usage:{prompt_tokens:49000,completion_tokens:1200},
+        choices:[{message:{content:'',tool_calls:[call('write',{code:document})]},finish_reason:'tool_calls'}]})
+      case 3: return reply('FIX 1.5 秒柱顶亮度过高')
+      case 4: return reply('先提交')
+      case 5: return reply('', call('read', {}))
+      case 6: return reply('', call('skill', {query:'look alpha'}))
+      case 7: return reply('', call('skill', {query:'circle syntax'}))
+      case 8: return reply('', call('edit', {changes:[{old:'unique_draft',replacement:'better'}]}))
+      case 9: return reply('PASS 柱顶已可辨识')
+      default: return reply('修订完毕')
+    }
+  })
+  const result = await runAgent(connection, {...model,vision:true,filmstripFrames:11}, [], {...brief,images:[frame]}, hooks, new AbortController().signal)
+  assert.deepEqual(result,{wrote:true,error:''})
+  assert.equal(usage,10)
+  assert.equal(steps.filter(s => s === 'apply').length,2)
+  assert.equal(steps.at(-1),'修订完毕')
+  assert.deepEqual(requests[0].tools!.map(t => t.function.name),['plan'])
+  assert.match(JSON.stringify(requests[1].messages), /齿轮神庙/)
+  assert.equal(requests[2].tools,undefined)
+  const review = JSON.stringify(requests[2].messages)
+  assert.ok(review.includes(frame) && review.includes('page-2') && review.includes('10.00'))
+  assert.ok(!review.includes('unique_draft'))
+  assert.match(JSON.stringify(requests[3].messages), /FIX.*page-1/)
+  assert.doesNotMatch(JSON.stringify(requests[4].messages), /page-1/)
+  assert.ok(requests[7].tools!.some(t => t.function.name === 'edit'))
+  assert.match(JSON.stringify(requests[7].messages),/unique_draft/)
+  assert.match(hooks.source(),/^better /)
+})
+
+test('studio on a starter project keeps read before edit, handles invalid plans and reviews without images', async t => {
+  const { hooks } = harness('starter')
+  const requests: any[] = []
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    requests.push(JSON.parse(String(init.body)))
+    switch (requests.length) {
+      case 1: return reply('',call('plan',{concept:'incomplete'}))
+      case 2: return reply('',plan())
+      case 3: return reply('',call('read',{}))
+      case 4: return reply('',call('edit',{changes:[{old:'starter',replacement:'complete'}]}))
+      case 5: return reply('PASS 时间正常')
+      default: return reply('完成')
+    }
+  })
+  const result = await runAgent(connection,model,[],{...brief,text:'做一座悬浮的机械沙漏，金砂倒流，最后整座沙漏碎裂。'},hooks,new AbortController().signal,'studio')
+  assert.ok(result.wrote && !result.error)
+  assert.equal(hooks.source(),'complete')
+  assert.equal(requests[1].tools[0].function.name,'plan')
+  assert.match(requests[2].messages.at(-1).content,/read.*edit/)
+  assert.equal(requests[2].tools.some((t: any) => t.function.name === 'write'),false)
+  assert.match(requests[4].messages.at(-1).content,/无图片/)
+})
+
+test('aborted and stale independent reviews cannot approve a draft', async t => {
+  for (const abort of [true,false]) {
+    const { hooks, steps } = harness()
+    const controller = new AbortController()
+    let calls = 0
+    const fetch = t.mock.method(globalThis, 'fetch', async (url: URL) => {
+      if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+      if (++calls === 1) return reply('',plan())
+      if (calls === 2) return reply('',call('write',{code:'draft'}))
+      if (abort) controller.abort()
+      else await hooks.apply('manual')
+      return reply('PASS')
+    })
+    await assert.rejects(runAgent(connection,model,[],brief,hooks,controller.signal))
+    assert.equal(calls,3)
+    assert.ok(!steps.includes('审阅时间轴'))
+    assert.equal(hooks.source(),abort?'draft':'manual')
+    fetch.mock.restore()
+  }
+})
+
+test('failed capture and reviewer errors preserve verified results without false visual claims', async t => {
+  const {hooks,steps} = harness()
+  hooks.filmstrip = async () => { throw new Error('no canvas') }
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    if (++calls === 1) return reply('',plan())
+    if (calls === 2) return reply('',call('write',{code:'draft'}))
+    if (calls === 3) return reply('')
+    assert.match(JSON.parse(String(init.body)).messages.at(-1).content,/审片未完成/)
+    return reply('只能确认时间轴')
+  })
+  assert.deepEqual(await runAgent(connection,{...model,vision:true},[],brief,hooks,new AbortController().signal), {wrote:true,error:''})
+  assert.equal(steps.at(-1),'只能确认时间轴')
+})
+
+test('new draft normalization preserves comments, quoted material, and expression-valued fields', () => {
+  const code = '# header\ncompose fx at ~ ~ ~ {\n  # part }\n  /* {\n  # inside\n  } */\n  look {\n  size = .1;\n  size = x;\n  texture "sheet#4";\n  }\n}\n# end'
+  assert.equal(unwrapDocument(code), code.replace('compose','pdraw particle compose').replace('# part }','/* part } */').replace('size = .1;', 'size .1;'))
+  const valid = 'pdraw particle compose scaled at ~ ~2 ~ { let size = 1; draw circle plane xz radius (size) render points samples 16 { look { let size = 0.5; size 0.1; } } life 20; }'
+  assert.equal(unwrapDocument(valid), valid)
+  assert.equal(unwrapDocument(valid.replace('size 0.1;', 'size = 0.1;')), valid)
+  assert.match(explainIssue('    pos = a;', '第 1 行，第 5 列：需要 let/color/alpha'), /draw curve/)
+})
+
+test('after three independent critiques the author sees the revised filmstrip once, with no extra judge or hard round cap', async t => {
+  const {hooks} = harness()
+  let captures = 0
+  let judges = 0
+  let authors = 0
+  hooks.filmstrip = async () => ({ images:['sheet-'+ ++captures], times:[0.2, 1, 4.2] })
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    const {tools,messages} = JSON.parse(String(init.body))
+    if (!tools) return reply('FIX 增强对比度' + ++judges)
+    if (++authors === 1) return reply('',plan())
+    if (authors === 2) return reply('',call('write',{code:'v1'}))
+    if (authors === 9) {
+      const text = JSON.stringify(messages)
+      assert.match(text,/增强对比度3/)
+      assert.match(text,/sheet-4/)
+      assert.doesNotMatch(text,/sheet-3/)
+    }
+    if (authors === 11) {
+      assert.doesNotMatch(JSON.stringify(messages),/sheet-4/)
+      return reply('已确认改动')
+    }
+    if (authors % 2) return reply('',call('read',{}))
+    const n = authors / 2
+    return reply('',call('edit',{changes:[{old:'v'+(n-1),replacement:'v'+n}]}))
+  })
+  const result = await runAgent(connection,{...model,vision:true},[],brief,hooks,new AbortController().signal)
+  assert.deepEqual(result,{wrote:true,error:''})
+  assert.equal(judges,3)
+  assert.equal(captures,4)
+  assert.equal(hooks.source(),'v5')
+})
+
+test('after redundant reads the studio can fix the fully authorized source without another lookup cycle', async t => {
+  const {hooks} = harness()
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    const {tools} = JSON.parse(String(init.body))
+    switch (++calls) {
+      case 1: return reply('',plan())
+      case 2: return reply('',call('write',{code:'bad'}))
+      case 3: return reply('',call('read',{}))
+      case 4: return reply('',call('read',{find:'ba'}))
+      case 5: return reply('',call('read',{find:'ad'}))
+      case 6:
+        assert.deepEqual(tools.map((t: {function:{name:string}}) => t.function.name),['edit'])
+        return reply('',call('edit',{changes:[{old:'bad',replacement:'fixed'}]}))
+      case 7: return reply('PASS 时间正确')
+      default: return reply('已修复')
+    }
+  })
+  const result = await runAgent(connection,model,[],brief,hooks,new AbortController().signal)
+  assert.deepEqual(result,{wrote:true,error:''})
+  assert.equal(hooks.source(),'fixed')
+})

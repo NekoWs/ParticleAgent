@@ -22,7 +22,7 @@ try {
   for (const path of sources) {
     const { images, times, error, review, warning } = await page.evaluate(async ({code, frames}) => {
       const {viewer} = await import('/src/bridge.ts')
-      const check = await viewer.validate(code, true)
+      const check = await viewer.validate(code, true, true)
       if (check.error) return check
       if (frames) return { ...check, ...await viewer.filmstrip({frames}, code) }
       return { ...check, images:[await viewer.capture(true, code)] }

@@ -2,6 +2,7 @@ import { t, language, matchesLabel, translateLabel } from './i18n.ts'
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, ListCollapse, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
+import type { CreationMode } from './production.ts'
 import { change, configure, currentProject, flash, open, send, stop, switchProject, useWorkspace, type Stream } from './workspace.ts'
 import { type Entry, message, modelLabel } from './types.ts'
 import { Icon, number } from './ui.tsx'
@@ -164,6 +165,46 @@ function TurnActions({ actions, active, expanded, toggle }: {
   </div>
 }
 
+const creationModes = [
+  ['auto', 'production.shortAuto', 'production.auto', 'production.autoHelp', Sparkles],
+  ['studio', 'production.shortStudio', 'production.studio', 'production.studioHelp', WandSparkles],
+  ['quick', 'production.shortQuick', 'production.quick', 'production.quickHelp', ArrowUpRight],
+] as const
+function ModePicker({ value, select }: { value: CreationMode; select: (mode: CreationMode) => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const present = useExitPresence(open || undefined)
+  const [, short, label, help, Glyph] = creationModes.find(([mode]) => mode === value)!
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [open])
+  function close() {
+    setOpen(false)
+    trigger.current?.focus({preventScroll:true})
+  }
+  return <div className="mode-picker" ref={ref}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
+    onKeyDown={e => { if (open && e.key === 'Escape') { e.stopPropagation(); close() } }}>
+    <button ref={trigger} type="button" title={t(help)} aria-label={t('production.pick') + ' · ' + t(label)}
+      aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+      <Glyph/><span>{t(short)}</span><ChevronDown/>
+    </button>
+    {present && <div id={id} className="popover floating-surface mode-list" inert={!open}>
+      {creationModes.map(([mode,, name, hint, Icon]) => <button key={mode} type="button" aria-pressed={value === mode}
+        aria-label={t(name)} onClick={() => { select(mode); close() }}>
+        <Icon/><span>{t(name)}<small>{t(hint)}</small></span>{value === mode && <Check/>}
+      </button>)}
+    </div>}
+  </div>
+}
+
 function ModelPicker() {
   const { settings } = useWorkspace()
   const [menu, toggle] = useState(false)
@@ -212,6 +253,13 @@ export function Chat() {
   const scroll = useRef<HTMLDivElement>(null)
   const working = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const [mode, setMode] = useState<CreationMode>(() => {
+    try {
+      const value = localStorage.getItem('pa.creationMode')
+      if (value === 'quick' || value === 'studio') return value
+    } catch { /* Session only. */ }
+    return 'auto'
+  })
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem('pa.foldTools') !== 'false' } catch { return true }
   })
@@ -242,7 +290,7 @@ export function Chat() {
   useEffect(() => { follow.current = true; scroll.current!.scrollTop = scroll.current!.scrollHeight }, [project.id])
   function submit() {
     follow.current = true
-    void send()
+    void send(mode)
   }
   async function add(files: File[]) {
     if (!model?.vision) {
@@ -319,6 +367,10 @@ export function Chat() {
             else { open('settings'); flash(t('chat.enableVision')) }
           }}><ImagePlus/></Icon>
           <span className="divider"/><ModelPicker/>
+          <ModePicker value={mode} select={value => {
+            setMode(value)
+            try { localStorage.setItem('pa.creationMode', value) } catch { /* Session only. */ }
+          }}/>
           <span className="grow"/>
           {stream && <Icon title={t('chat.stop')} className="stop" onClick={() => stop()}><Square fill="currentColor"/></Icon>}
           {(!stream || pending) && <Icon title={stream ? t('chat.interrupt') : t('chat.send')} className="submit" disabled={!pending} onClick={submit}><ArrowUp/></Icon>}

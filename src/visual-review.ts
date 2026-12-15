@@ -1,5 +1,5 @@
 import { t } from './i18n.ts'
-import type { Frame, Preview } from 'particle-viewer/src/preview/model.ts'
+import type { Frame, Point, Preview } from 'particle-viewer/src/preview/model.ts'
 
 export const reviewProgress = [.15, .40, .65, .88] as const
 
@@ -97,14 +97,223 @@ function sampleFrame(frame: Frame, outside?: ReturnType<typeof verticalFrustum>)
 
 const compact = (value: number) => String(Number(value.toPrecision(2)))
 
-export function createVisualReview(duration: number, camera?: Preview['camera']) {
+const visibleAlpha = .001 // ParticleViewer's sprite and ribbon alpha cutoff.
+const auditTickRate = 20
+const lookaround = 4
+const auditSamples = 64
+type RGB = [number, number, number]
+
+function timelineSample(frame: Frame, tick: number) {
+  let seen = 0, alpha = 0, light = 0
+  let red = 0, green = 0, blue = 0
+  let minX = Infinity, minY = Infinity, minZ = Infinity
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
+  const anchors: number[] = []
+
+  function sample(x: number, y: number, z: number, r: number, g: number, b: number, a: number, emission: number, weight: number) {
+    if (a <= visibleAlpha) return
+    const opacity = a * weight
+    const brightness = (.2126 * r + .7152 * g + .0722 * b) * opacity * (1 + emission)
+    light += brightness
+    alpha += opacity
+    red += r * brightness
+    green += g * brightness
+    blue += b * brightness
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    minZ = Math.min(minZ, z)
+    maxX = Math.max(maxX, x)
+    maxY = Math.max(maxY, y)
+    maxZ = Math.max(maxZ, z)
+    if (seen++ % 8 === 0) anchors.push(x, y, z)
+  }
+
+  const regular = frame.regularPoints ?? (frame.densePoints ? [] : frame.points)
+  const pointCount = regular.length + (frame.densePoints?.reduce((sum, batch) => sum + batch.count, 0) ?? 0)
+  function point(p: Point, weight: number) {
+    if (!p.look.light_only && (p.morphSize ?? p.scale) > 0)
+      sample(...p.position, ...p.color, p.look.emission ?? 0, weight)
+  }
+  function scan(exact = false) {
+    // Fall back to the first visible primitive only when a stratified sample
+    // found none. A small layer between sample indexes can still start a scene.
+    const enough = () => exact && alpha > 0
+    const step = exact ? 1 : Math.max(1, Math.ceil(pointCount / auditSamples))
+    for (let i = 0; i < regular.length && !enough(); i += step) {
+      point(regular[i], Math.min(step, pointCount - i))
+    }
+    let offset = regular.length
+    for (const { values, count, origin, look } of frame.densePoints ?? []) {
+      if (enough()) return
+      if (!look.light_only) {
+        for (let i = (step - offset % step) % step; i < count && !enough(); i += step) {
+          const start = i * stride
+          if (values[start + 7] > 0) sample(
+            origin[0] + values[start], origin[1] + values[start + 1], origin[2] + values[start + 2],
+            values[start + 3], values[start + 4], values[start + 5], values[start + 6],
+            look.emission ?? 0, Math.min(step, pointCount - offset - i),
+          )
+        }
+      }
+      offset += count
+    }
+    const segmentStep = exact ? 1 : Math.max(1, Math.ceil(frame.segments.length / auditSamples))
+    for (let i = 0; i < frame.segments.length && !enough(); i += segmentStep) {
+      const segment = frame.segments[i]
+      const weight = Math.min(segmentStep, frame.segments.length - i) / ('edge' in segment ? 4 : 2)
+      point(segment.from, weight)
+      point(segment.to, weight)
+      if ('edge' in segment) {
+        point(segment.edge[0], weight)
+        point(segment.edge[1], weight)
+      }
+    }
+    const trails = frame.trails ?? []
+    const trailStep = exact ? 1 : Math.max(1, Math.ceil(trails.length / auditSamples))
+    for (let i = 0; i < trails.length && !enough(); i += trailStep) {
+      const { point: p, opacity, history } = trails[i]
+      if (history.length < 2 || p.look.light_only) continue
+      const [tail, head] = p.look.trail_color ?? []
+      const [r, g, b, a] = head ?? p.color
+      const tip = tail ?? [r, g, b, 0] as const
+      const weight = Math.min(trailStep, trails.length - i) / 2
+      sample(...p.position, r, g, b, a * opacity, p.look.emission ?? 0, weight)
+      sample(...history.at(-1)!, tip[0], tip[1], tip[2], tip[3] * opacity, p.look.emission ?? 0, weight)
+    }
+  }
+  scan()
+  if (!alpha && (pointCount > auditSamples || frame.segments.length > auditSamples || (frame.trails?.length ?? 0) > auditSamples)) scan(true)
+  return {
+    tick, light, visible: alpha > 0, anchors,
+    span: alpha ? [maxX - minX, maxY - minY, maxZ - minZ] : [0, 0, 0],
+    color: light ? [red / light, green / light, blue / light] as RGB : undefined,
+  }
+}
+
+type AuditSample = ReturnType<typeof timelineSample>
+type Span = { start: number; end: number }
+const seconds = (tick: number) => Number((tick / auditTickRate).toFixed(3))
+const hex = (color: RGB) => '#' + color.map(channel => Math.round(255 * channel).toString(16).padStart(2, '0')).join('')
+
+function createTimelineAudit(duration: number) {
+  const recent: AuditSample[] = []
+  const pulses: { row: AuditSample; prominence: number }[] = []
+  let firstVisible: number | undefined
+  let lastVisible: AuditSample | undefined
+  let peak: AuditSample | undefined
+  let blankStart: number | undefined
+  let stillStart: number | undefined
+  let gap: Span | undefined
+  let still: Span | undefined
+  let jump: { from: AuditSample; to: AuditSample; amount: number } | undefined
+  let shift: { from: AuditSample; to: AuditSample; score: number } | undefined
+
+  function observe(frame: Frame, tick: number) {
+    const row = timelineSample(frame, tick)
+    const previous = recent.at(-1)
+    if (row.visible) {
+      firstVisible ??= tick
+      lastVisible = row
+      if (!peak || row.light > peak.light) peak = row
+      if (blankStart !== undefined && (!gap || tick - blankStart > gap.end - gap.start))
+        gap = { start: blankStart, end: tick }
+      blankStart = undefined
+    } else if (lastVisible) {
+      blankStart ??= tick
+    }
+
+    if (previous) {
+      const amount = Math.abs(row.light - previous.light)
+      if (!jump || amount > jump.amount) jump = { from: previous, to: row, amount }
+      const stationary = row.visible && previous.visible && previous.anchors.length === row.anchors.length &&
+        row.anchors.every((coordinate, i) => Math.abs(coordinate - previous.anchors[i]) < .0001) &&
+        row.span.every((span, i) => Math.abs(span - previous.span[i]) < .0001)
+      if (stationary) {
+        stillStart ??= previous.tick
+        if (!still || tick - stillStart > still.end - still.start) still = { start: stillStart, end: tick }
+      } else {
+        stillStart = undefined
+      }
+    }
+
+    recent.push(row)
+    if (recent.length !== 2 * lookaround + 1) return
+    const [oldest] = recent
+    const color = row.color
+    if (oldest.color && color) {
+      const distance = Math.max(...oldest.color.map((channel, i) => Math.abs(channel - color[i])))
+      const score = distance * Math.sqrt(Math.min(oldest.light, row.light))
+      if (distance >= .1 && (!shift || score > shift.score)) shift = { from: oldest, to: row, score }
+    }
+
+    const candidate = recent[lookaround]
+    if (candidate.light > 0 && recent.every(other => other.light <= candidate.light)) {
+      const left = recent.slice(0, lookaround)
+      const right = recent.slice(lookaround + 1)
+      const baseline = Math.max(Math.min(...left.map(s => s.light)), Math.min(...right.map(s => s.light)))
+      const prominence = candidate.light - baseline
+      const overlapping = pulses.findIndex(({ row }) => Math.abs(row.tick - candidate.tick) <= lookaround)
+      if (prominence > 0 && (overlapping === -1 || prominence > pulses[overlapping].prominence)) {
+        if (overlapping !== -1) pulses.splice(overlapping, 1)
+        pulses.push({ row: candidate, prominence })
+        pulses.sort((a, b) => b.prominence - a.prominence)
+        if (pulses.length > 3) pulses.pop()
+      }
+    }
+    recent.shift()
+  }
+
+  function finish() {
+    if (firstVisible === undefined || !lastVisible || !peak) return ''
+    const first = seconds(firstVisible), last = seconds(lastVisible.tick)
+    const tail = seconds(Math.max(0, duration - lastVisible.tick - 1))
+    const events = [lastVisible.tick === duration
+      ? t('audit.visibleAtEnd', { first, last })
+      : t('audit.visibility', { first, last, tail })]
+    if (gap && gap.end - gap.start >= lookaround)
+      events.push(t('audit.gap', { start: seconds(gap.start), end: seconds(gap.end) }))
+    const peakLight = peak.light
+    if (peakLight) {
+      const strength = (value: number) => Math.round(100 * value / peakLight)
+      events.push(t('audit.peak', { time: seconds(peak.tick), span: peak.span.map(compact).join('×') }))
+      const local = pulses.filter(item => strength(item.prominence) >= 5).sort((a, b) => a.row.tick - b.row.tick)
+      if (local.length)
+        events.push(t('audit.pulses', { peaks: local.map(({ row }) => `${seconds(row.tick)}s ${strength(row.light)}%`).join(' / ') }))
+      if (jump && strength(jump.amount) >= 20)
+        events.push(t('audit.jump', { start: seconds(jump.from.tick), end: seconds(jump.to.tick),
+          before: strength(jump.from.light), after: strength(jump.to.light) }))
+      if (lastVisible.tick < duration && strength(lastVisible.light) >= 25)
+        events.push(t('audit.cut', { strength: strength(lastVisible.light) }))
+      if (shift?.from.color && shift.to.color && strength(Math.min(shift.from.light, shift.to.light)) >= 12)
+        events.push(t('audit.color', { start: seconds(shift.from.tick), end: seconds(shift.to.tick),
+          before: hex(shift.from.color), after: hex(shift.to.color) }))
+    }
+    if (still && still.end - still.start >= 10)
+      events.push(t('audit.still', { start: seconds(still.start), end: seconds(still.end) }))
+    return t('audit.summary', { events: events.join(' · ') })
+  }
+
+  // Prioritize brief highlights and material shifts that an evenly spaced sheet would miss.
+  function moments() {
+    if (!peak?.light || !lastVisible || firstVisible === undefined) return []
+    const key = [peak.tick, ...pulses.filter(p => p.prominence >= .05 * peak!.light).map(p => p.row.tick)]
+    if (shift && Math.min(shift.from.light, shift.to.light) >= .12 * peak.light) key.push(shift.from.tick, shift.to.tick)
+    return [...new Set(key)].map(seconds)
+  }
+  return { observe, finish, moments }
+}
+
+export function createVisualReview(duration: number, camera?: Preview['camera'], audit = true) {
   const outside = verticalFrustum(camera)
   const ticks = reviewProgress.map(fraction => Math.min(Math.round(duration * fraction), duration))
   const rows: ReturnType<typeof sampleFrame>[] = []
+  const timeline = audit && duration > 0 ? createTimelineAudit(duration) : undefined
   let hasAlpha = false
   let firstVisible: { tick: number; row: ReturnType<typeof sampleFrame> } | undefined
   return {
+    moments: () => timeline?.moments() ?? [],
     observe(frame: Frame, tick: number) {
+      timeline?.observe(frame, tick)
       if (!hasAlpha && hasNonzeroAlpha(frame)) {
         hasAlpha = true
         firstVisible = { tick, row: sampleFrame(frame) }
@@ -116,12 +325,14 @@ export function createVisualReview(duration: number, camera?: Preview['camera'])
     },
     finish(count: number) {
       const transparent = count > 0 && !hasAlpha
+      const audit = timeline?.finish()
+      const withAudit = (review?: string) => [review, audit].filter(Boolean).join('\n')
       if (!rows.some(row => row.alpha) && firstVisible?.row.alpha) {
         const { tick, row } = firstVisible
-        return { transparent, review: t('agent.sampleMissing', { tick, count: row.count }) +
-          t('agent.sampleMissingDetail', { alpha: compact(row.alpha / row.sampled), span: row.span.map(compact).join('×') }) }
+        return { transparent, review: withAudit(t('agent.sampleMissing', { tick, count: row.count }) +
+          t('agent.sampleMissingDetail', { alpha: compact(row.alpha / row.sampled), span: row.span.map(compact).join('×') })) }
       }
-      if (!rows.some(row => row.sampled)) return { transparent }
+      if (!rows.some(row => row.sampled)) return { transparent, ...(audit ? { review: audit } : {}) }
       const counts = rows.map(row => row.count).join('/')
       const alpha = rows.map(row => compact(row.alpha / (row.sampled || 1))).join('/')
       const brightness = rows.map(row => compact((.2126 * row.red + .7152 * row.green + .0722 * row.blue) / (row.sampled || 1))).join('/')
@@ -134,7 +345,7 @@ export function createVisualReview(duration: number, camera?: Preview['camera'])
       const framing = rows.slice(1, 3).some(row => row.sampled >= 8 && row.clipped > row.alpha * .25)
         ? t('agent.sampleFraming') : ''
       const review = t('agent.sampleReview', { counts, alpha, brightness, span }) + color + framing
-      return { transparent, review, bounds: rows.flatMap(row => row.bounds) }
+      return { transparent, review: withAudit(review), bounds: rows.flatMap(row => row.bounds) }
     },
   }
 }

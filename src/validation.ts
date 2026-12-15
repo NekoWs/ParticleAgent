@@ -40,7 +40,7 @@ export function outputError(frame: Frame, tick: number, hint?: FormulaHint) {
   ].filter(Boolean).join(' · ')
 }
 
-export type Validation = { checked: number; count: number; timedOut?: boolean; error?: string; review?: string; transparent?: boolean; bounds?: [number, number, number][] }
+export type Validation = { checked: number; count: number; timedOut?: boolean; error?: string; review?: string; transparent?: boolean; moments?: number[]; bounds?: [number, number, number][] }
 
 export function emptyOutputWarning(command: ParsedCommand, duration: number, count: number, transparent = false) {
   if (duration <= 0 || (count !== 0 && !transparent)) return
@@ -80,6 +80,7 @@ export async function checkTimeline(
   hint?: FormulaHint,
   budget = 20_000,
   firstFrame?: Frame,
+  audit = true,
 ): Promise<Validation> {
   const start = performance.now()
   const end = start + budget
@@ -89,7 +90,7 @@ export async function checkTimeline(
   const { duration } = preview
   const last = Math.ceil(duration)
   if (!Number.isSafeInteger(last) || duration < 0) return { checked, count, error: t('validation.duration') }
-  const visual = createVisualReview(duration, preview.camera)
+  const visual = createVisualReview(duration, preview.camera, audit)
   const timeout = () => ({ checked, count, timedOut:true, error: t('validation.timeout', { checked }) })
   try {
     let deadline = Math.min(start + 8, end)
@@ -113,7 +114,8 @@ export async function checkTimeline(
     }
     if (performance.now() >= end) return timeout()
     const { review, transparent, bounds } = visual.finish(count)
-    return { checked, count, ...(review ? { review } : {}), ...(transparent ? { transparent } : {}),
+    const moments = visual.moments()
+    return { checked, count, ...(moments.length ? { moments } : {}), ...(review ? { review } : {}), ...(transparent ? { transparent } : {}),
       ...(bounds?.length ? { bounds } : {}) }
   } catch (e) {
     return { checked, count, error: 'tick ' + tick + ' · ' + describe(e) }

@@ -28,7 +28,7 @@ test('all keys have two translations and matching interpolation slots', () => {
 test('all skill readings and all translated annotations are available without changing commands', () => {
   const zh = parseSkill(archive)
   const docs = zh.filter(f => f.path.endsWith('.md'))
-  assert.equal(docs.length,8)
+  assert.equal(docs.length,9)
   const readings = Object.fromEntries(docs.map(f => [
     f.path, readFileSync(new URL('../src/locales/skill-docs/' + f.path, import.meta.url),'utf8'),
   ]))

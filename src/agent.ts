@@ -1,3 +1,4 @@
+import { productionGuide, reviewScene, wantsProduction, type CreationMode } from './production.ts'
 import { language, t } from './i18n.ts'
 import { agent } from './locales/agent.ts'
 import { complete, estimatedInput, estimatedTokens, type Message, type Model, type Connection, type Tool, type Call, type Usage } from './api.ts'
@@ -41,14 +42,14 @@ export function modelTools(vision: boolean, exists = false, read = false, long =
   return tools
 }
 
-type Check = { error?: string; duration: number; checked?: number; count?: number; warning?: string; review?: string; timedOut?: boolean }
+type Check = { moments?: number[]; error?: string; duration: number; checked?: number; count?: number; warning?: string; review?: string; timedOut?: boolean }
 interface Hooks {
   source(): string
   revision(): number
   diagnostic(code: string): string | undefined
   preview(code: string): void
-  apply(code: string, reset: boolean): Promise<Check>
-  validate(code: string): Promise<Check>
+  apply(code: string, reset: boolean, audit: boolean): Promise<Check>
+  validate(code: string, audit: boolean): Promise<Check>
   capture(timeline?: boolean): Promise<string>
   filmstrip(options: FilmstripOptions): Promise<Filmstrip>
   stream(text: string, action: string, code: string, reasoning?: string): void
@@ -70,6 +71,7 @@ const actionKeys = new Map<string, keyof typeof agent>([
 ])
 
 function actionName(name: string) {
+  if (name === 'plan') return t('production.plan')
   const key = actionKeys.get(name)
   return key ? t(key) : undefined
 }
@@ -96,12 +98,37 @@ export function initialMessages(history: Entry[], user: Entry, source: string, m
   return new WorkContext(history).pack(taskMessages(user, source, model, error), tools, [], model, 1.3, () => {}).messages
 }
 
-export async function runAgent(connection: Connection, model: Model, history: Entry[], user: Entry, hooks: Hooks, signal: AbortSignal) {
+export async function runAgent(connection: Connection, model: Model, history: Entry[], user: Entry, hooks: Hooks, signal: AbortSignal, mode: CreationMode = 'auto') {
   const exists = () => !!hooks.source().trim()
   const hadSource = exists()
-  const brief = () => designBrief(user.text, hadSource)
+  const brief = () => designBrief(user.text, hadSource && mode !== 'studio')
   const frameCount = model.filmstripFrames ?? defaultFilmstripFrames
-  const availableTools = (read: boolean) => modelTools(model.vision, exists(), read, hooks.source().length > 3600, frameCount)
+  const studio = !!brief() && wantsProduction(user.text, hadSource, mode)
+  const startingRevision = hooks.revision()
+  let guide = ''
+  if (studio) {
+    try { guide = await productionGuide() } catch {
+      signal.throwIfAborted()
+      guide = syntaxBrief(user.text)
+      hooks.entry({role:'warning',text:t('production.plan'),detail:t('production.guideFailed')})
+    }
+    signal.throwIfAborted()
+    if (startingRevision !== hooks.revision()) throw new Error(t('agent.documentChanged'))
+    if (estimatedTokens(guide) > model.context * .3) guide = syntaxBrief(user.text)
+  }
+  let plan = ''
+  const reviewed = new Set<string>()
+  let duplicateReads = 0
+  let needsPolish = false
+  let requestedWork = false
+  let lastReview = ''
+  let confirmReview = false
+  const availableTools = (read: boolean) => {
+    if (studio && !plan) return [tool('plan', t('production.planTool'), { concept:text, structure:text, beats:text })]
+    const tools = modelTools(model.vision, exists(), read, hooks.source().length > 3600, frameCount)
+    if (studio && exists()) tools[0].function.description = t('production.read')
+    return tools
+  }
   const rounds: Message[][] = []
   const context = new WorkContext(history)
   const reads = new Map<Message[], (ReadRange & { revision: number })[]>()
@@ -138,13 +165,20 @@ export async function runAgent(connection: Connection, model: Model, history: En
     let action = actionName(name) ?? t('agent.unknownTool')
     let result = ''
     let pictures: string[] | undefined
+    let reviewImages: string[] | undefined
+    let recorded = false
     let detail = ''
     let failed = false
     let warning = false
     try {
       const args = (name === 'edit' || name === 'write' ? mergeEdits(calls) : undefined) ?? JSON.parse(call.function.arguments || '{}')
       const line = Number.isSafeInteger(args.start) && args.start > 0 ? args.start : 1
-      if (name === 'skill') {
+      if (name === 'plan' && studio && !plan) {
+        plan = [args.concept, args.structure, args.beats].map(value => callArg(value).trim().slice(0, 1100)).join('\n')
+        detail = plan
+        result = t(hadSource ? 'production.existing' : 'production.planned')
+        prefix = undefined
+      } else if (name === 'skill') {
         detail = callArg(args.query)
         const key = detail.trim().toLowerCase() + ':' + line
         if (queries.get(round)?.has(key) || rounds.some(previous => queries.get(previous)?.has(key))) result = t('agent.queryAlreadyReturned')
@@ -159,11 +193,12 @@ export async function runAgent(connection: Connection, model: Model, history: En
         const code = hooks.source()
         const column = Number.isSafeInteger(args.column) && args.column > 0 ? args.column : 1
         const find = args.find ? callArg(args.find) : undefined
-        let page = readPage(code, line, column, 3600, find)
+        let page = readPage(code, line, column, studio && !find ? 24000 : 3600, find)
         if (estimatedTokens(page.content) > readBudget) page = readPage(code, line, column, readBudget, find)
         const { from, to, content } = page
         const duplicate = hooks.revision() === revision && permitted.some(range => range.from <= from && range.to >= to)
         if (!duplicate) reads.set(round, [...reads.get(round) ?? [], { from, to, revision: hooks.revision() }])
+        if (duplicate) duplicateReads++
         const issue = hooks.diagnostic(code)
         result = (issue ? t('agent.editorError', { issue: explainIssue(code, issue).slice(0, 480) }) + '\n' : '') +
           (duplicate ? t('agent.readDuplicate') : content || t('agent.readEmpty'))
@@ -203,7 +238,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
         }
         hooks.stream('', t('agent.checking'), '')
         const cached = !writing && receipt?.version === hooks.revision() && !hooks.diagnostic(code) ? receipt.check : undefined
-        const checking = cached ?? (writing ? hooks.apply(code, name === 'write') : hooks.validate(code))
+        const checking = cached ?? (writing ? hooks.apply(code, name === 'write', studio) : hooks.validate(code, studio))
         const version = hooks.revision()
         if (writing) written = version
         const check = await checking
@@ -225,11 +260,29 @@ export async function runAgent(connection: Connection, model: Model, history: En
         const peak = check.count === undefined ? '' : t('agent.particlePeak', { count: check.count })
         warning = !!check.warning
         detail = error || (check.warning ? t('agent.warningDetail', { warning: check.warning }) : t('agent.passedDetail', { summary, checked: check.checked!, peak }))
-        const next = brief() ? t('agent.checkDesign') : t('agent.checkedNext')
+        const next = studio ? '\n' + t(reviewed.size >= 3 ? 'production.close' : 'production.verified') : brief() ? t('agent.checkDesign') : t('agent.checkedNext')
         result = error ? t('agent.validationFailure', { issue: explainIssue(code, error).slice(0, 480) })
           : t('agent.validationResult', { status: t(warning ? 'agent.previewWarning' : 'agent.previewPassed'), duration: check.duration, peak }) +
             (check.review && brief() ? '\n' + check.review : '') +
             (check.warning ? t('agent.validationWarning', { warning: check.warning }) : writing ? next : '')
+        if (studio && !failed && writing) {
+          needsPolish = false
+          const independent = reviewed.size < 3 && !reviewed.has(code)
+          // After the last FIX show the revised footage directly to the author
+          // once, without another judge call or an automatic review loop.
+          if ((independent || confirmReview) && check.duration > 0) {
+            if (independent) reviewed.add(code)
+            hooks.entry({ role: warning ? 'warning' : 'action', text: action, detail })
+            recorded = true
+            const verdict = await reviewScene(connection, model, user, plan, result, {frames:frameCount, moments:check.moments}, hooks, signal,
+              () => hooks.revision() === version && hooks.source() === code, confirmReview ? lastReview : undefined)
+            if (verdict.fix || !verdict.feedback) reviewImages = verdict.images
+            lastReview = verdict.feedback
+            needsPolish = verdict.fix
+            confirmReview = reviewed.size === 3 && verdict.fix && model.vision
+            result += '\n' + verdict.result
+          }
+        }
       } else throw new Error(t('agent.toolUnavailable'))
     } catch (e) {
       failed = true
@@ -241,16 +294,17 @@ export async function runAgent(connection: Connection, model: Model, history: En
       if (name === 'write' || name === 'edit' || name === 'validate') error = rejected || result
     }
     signal.throwIfAborted()
-    hooks.entry({ role: failed ? 'error' : warning ? 'warning' : 'action', text: action, detail, ...(pictures ? { images:pictures } : {}) })
+    if (!recorded || failed) hooks.entry({ role: failed ? 'error' : warning ? 'warning' : 'action', text: action, detail, ...(pictures ? { images:pictures } : {}) })
     if (misses >= 4) throw new Error(t('agent.mutationMissLimit'))
     round.push({ role: 'tool', tool_call_id: call.id, content: result })
-    return pictures
+    return pictures ?? reviewImages
   }
 
   try {
     while (true) {
       signal.throwIfAborted()
       if (revision !== hooks.revision() && written !== hooks.revision()) {
+        if (studio) throw new Error(t('agent.documentChanged'))
         rounds.length = 0
         reads.clear()
         queries.clear()
@@ -267,7 +321,11 @@ export async function runAgent(connection: Connection, model: Model, history: En
       const lang = language()
       if (prefix?.revision !== revision || prefix.language !== lang) {
         const design = brief()
-        const guidance = design && verified !== revision
+        const guidance = studio
+          ? [plan ? t('production.remember', {plan}) : t('production.start'), !wrote ? guide : '',
+              plan && !wrote ? t('production.build') : '', lastReview && error ? t('production.old', {feedback:lastReview}) : '']
+              .filter(Boolean).join('\n')
+          : design && verified !== revision
           ? design + (exists() && !error ? '' : '\n' + syntaxBrief(user.text)) : ''
         const messages = taskMessages(user, hooks.source(), model, rounds.length ? undefined : issue, guidance)
         prefix = { revision, language: lang, messages }
@@ -281,6 +339,13 @@ export async function runAgent(connection: Connection, model: Model, history: En
         ? { ...usage, compressedTurns, compressedRounds } : usage
       permitted = ranges()
       tools = availableTools(permitted.length > 0)
+      // If the entire document is still present, repeated reads cannot add
+      // evidence. Focus on the patch or delivery until the revision changes.
+      const covered = permitted.reduce((end, r) => r.from <= end ? Math.max(end, r.to) : end, 0)
+      if (studio && exists() && covered === hooks.source().length && (duplicateReads >= 2 || (error && rounds.length > 4))) {
+        tools = tools.filter(tool => tool.function.name === 'edit')
+        messages.push({role:'user',content:t('production.focus')})
+      }
       const estimate = estimatedInput(messages, tools)
       const available = model.context - Math.ceil(estimate * budgetScale)
       if (available < 128) throw new Error(t('agent.contextLimit'))
@@ -308,15 +373,18 @@ export async function runAgent(connection: Connection, model: Model, history: En
             const depth = completeLines.split('{').length - completeLines.split('}').length
             if (depth >= 0 && depth < 30) {
               transient = true
-              hooks.preview(completeLines + '\n' + '}'.repeat(depth))
+              hooks.preview(unwrapDocument(completeLines) + '\n' + '}'.repeat(depth))
             }
           }
         }
       }, usage => hooks.usage(usageWithContext(usage), true))
       signal.throwIfAborted()
       hooks.usage(usageWithContext(completion.usage))
+      if (studio && hooks.revision() !== revision) throw new Error(t('agent.documentChanged'))
       context.retireScreenshots(rounds.at(-1))
-      budgetScale = Math.max(budgetScale, completion.usage.input / estimate * 1.08)
+      // Some providers count prior reasoning in the next prompt. A transient
+      // surcharge is not a new chars/token ratio for every later read.
+      budgetScale = Math.max(budgetScale, Math.min(2.5, completion.usage.input / estimate * 1.08))
       const { text, calls, finish } = completion
       hooks.stream('', '', '')
       if (finish === 'length') {
@@ -339,6 +407,17 @@ export async function runAgent(connection: Connection, model: Model, history: En
           rounds.push([{ role: 'user', content: t('agent.validationRetry', { error: error.slice(0, 320) }) }])
           continue
         }
+        if (studio && !wrote && !attempted && !requestedWork) {
+          requestedWork = true
+          rounds.push([{role:'user',content:t(plan ? 'production.needsWork' : 'production.needsPlan')}])
+          continue
+        }
+        if (studio && wrote && !error && needsPolish) {
+          needsPolish = false
+          rounds.push([{role:'user',content:t('production.fix')}])
+          continue
+        }
+        if (studio && !wrote && !attempted) return {wrote:false,error:t('production.noDraft')}
         if (!text.trim()) throw new Error(t('agent.emptyCompletion'))
         reply(text, completion.reasoning)
         return { wrote, error }
@@ -346,6 +425,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
       reply(text, completion.reasoning)
       if (!hasAnswer) reply(t('agent.actionPreface', { action: actionName(calls[0].function.name) ?? t('agent.actionFallback') }))
       cycles.observe(calls, revision)
+      const planning = studio && !plan
       const reading = calls.filter(c => c.function.name === 'read').length
       const round: Message[] = [{ role: 'assistant', content: text || null, tool_calls: calls }]
       if (reading) {
@@ -360,6 +440,10 @@ export async function runAgent(connection: Connection, model: Model, history: En
         signal.throwIfAborted()
         const {name, arguments: raw} = call.function
         const writing = name === 'edit' || name === 'write'
+        if (planning && name !== 'plan') {
+          round.push({role:'tool', tool_call_id:call.id, content:t('production.needsPlan')})
+          continue
+        }
         const key = hooks.revision() + ':' + name + ':' + (name === 'validate' ? '' : raw)
         if (writing && mutation) {
           round.push({ ...mutation, tool_call_id: call.id })
@@ -384,6 +468,8 @@ export async function runAgent(connection: Connection, model: Model, history: En
         }
         rounds.length = 0
         context.reset()
+        budgetScale = 1.3
+        duplicateReads = 0
         round[0].tool_calls = calls.map(c => ['write', 'edit'].includes(c.function.name) && c.function.arguments.length > 500
           ? { ...c, function: { name: c.function.name, arguments: '{}' } } : c)
       }

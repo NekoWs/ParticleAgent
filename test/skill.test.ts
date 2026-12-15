@@ -9,7 +9,7 @@ const asset = readFileSync(skillArchive())
 const files = parseSkill(asset)
 
 test("loads the examples and guides with their original text and matching previews", () => {
-  assert.equal(files.length, 67)
+  assert.equal(files.length, 68)
   assert.equal(files.filter((file) => file.path.endsWith(".mcfunction")).length, 59)
   assert.equal(files.filter((file) => file.preview).length, 6)
   assert.ok(files.every((file) => !file.path.startsWith("Design-Particle-VFX/")))

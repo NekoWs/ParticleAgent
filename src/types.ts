@@ -50,7 +50,10 @@ export function modelLabel(settings: Settings, id: string) {
   return settings.models.find(m => m.id === id)?.alias?.trim() || id
 }
 export const defaultModel = (id: string): Model => ({
-  id, vision: true, context: 256 * K, output: 192 * K, effort: 'high', effortField: 'reasoning_effort',
+  id, vision: true, effort: 'high', effortField: 'reasoning_effort',
+  ...(/^deepseek-flash$/i.test(id.trim())
+    ? { context: 1024 * K, output: 384 * K }
+    : { context: 256 * K, output: 192 * K }),
 })
 export const uid = () => crypto.randomUUID()
 export const version = (source: string, title: string): Version => ({ id: uid(), time: Date.now(), source, title })

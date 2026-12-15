@@ -42,7 +42,7 @@ export const agent = {
   'agent.patchUnchanged': ["代码没有变化，请检查修改", "The code is unchanged. Check the edits."],
   'agent.patchEmpty': ["不能删除全部代码", "The edit must leave some code in the document."],
   'agent.hintSeparator': ["{issue}。{text}", "{issue}. {text}"],
-  'agent.hintComment': ["移除所有行尾 # 注释，注释放到独立行。", "Move all inline # comments to their own lines."],
+  'agent.hintComment': ["命令块中用 /* 注释 */，# 整行注释只放在命令之间。", "Use /* comments */ inside blocks. Reserve full-line # comments for between commands."],
   'agent.hintAt': ["compose 与 at 之间只能放一个名称，如 pdraw particle compose my_fx at ~ ~2 ~ { … }。", "Use one name between compose and at, as in pdraw particle compose my_fx at ~ ~2 ~ { … }."],
   'agent.hintRadius': ["radius 参数必须有括号，如 radius (2)。", "Wrap the radius value in parentheses, as in radius (2)."],
   'agent.hintTrailingLife': ["life 需要在最后一个右花括号之前，如 … } } life 100; }。", "Put life before the final closing brace, as in … } } life 100; }."],

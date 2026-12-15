@@ -1,4 +1,5 @@
 export const skills = {
+  "skills.title.production": ["创作工坊 · 从空白到完整演出", "Production workshop · From a blank canvas to a finished scene"],
   "skills.formula.ease_linear": ["`ease_linear(a, b, t)`：标量线性插值，t 不自动限制。", "`ease_linear(a, b, t)` linearly interpolates between scalars. It does not clamp t."],
   "skills.formula.ease_in_out": ["`ease_in_out(a, b, t)` 需要三个标量。t 限制在 0..1 后在起点 a 和终点 b 间缓入缓出。对进度 p 缓动用 `ease_in_out(0, 1, p)`。", "`ease_in_out(a, b, t)` takes three scalars. It clamps t to 0..1 and eases in and out between a and b. Use `ease_in_out(0, 1, p)` to ease progress p."],
   "skills.formula.clamp": ["`clamp(x, lo, hi)` 将 x 限制到上下界之间。", "`clamp(x, lo, hi)` clamps x between the lower and upper bounds."],

@@ -1,4 +1,4 @@
-# Preview, validation, and in-game Minecraft verification (v5.2)
+# Preview, validation, and in-game Minecraft verification (v5.3)
 
 ## 1. ParticleAgent workbench
 

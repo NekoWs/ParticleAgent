@@ -13,8 +13,8 @@ export interface SkillFile {
   preview?: string
 }
 
-export const skillVersion = "5.2"
-export const skillArchive = () => new URL("../assets/Design-Particle-VFX-v5.2.zip", import.meta.url)
+export const skillVersion = "5.3"
+export const skillArchive = () => new URL("../assets/Design-Particle-VFX-v5.3.zip", import.meta.url)
 const root = "Design-Particle-VFX/"
 const resultLimit = 2000
 const exampleCategories = [
@@ -42,6 +42,7 @@ const titleKeys = {
   "examples/showcases/pdraw-prism-logo-3d.mcfunction": "skills.title.prism",
   "references/aesthetic-and-micro-sculpting.md": "skills.title.aesthetics",
   "references/kinetic-and-exit-guide.md": "skills.title.kinetics",
+  "references/production.md": "skills.title.production",
   "references/preview-and-verify.md": "skills.title.preview",
   "references/syntax-and-dsl.md": "skills.title.syntax",
   "references/vfx-recipes.md": "skills.title.recipes",
@@ -276,6 +277,8 @@ function singlePointHelp(phrase: string): string | undefined {
 export function lookupToolHint(files: SkillFile[], query: string, start?: number) {
   if (start || /\.(md|mcfunction)$/i.test(query.trim())) return lookupSkill(files, query, start)
   const topics = normalize(query.slice(0, 256))
+  if (/相机|机位|取景|镜头|\b(?:camera|framing)\b/.test(topics)) return t('production.camera')
+  if (/\b(?:look|compose)\b/.test(topics) && /\bpos\b/.test(topics) && !/\bemitter\b/.test(topics)) return t('production.hintPos')
   if (!/示例|例子|发射器|\b(?:examples?|emitters?)\b/.test(topics)) {
     const adaptive = /\b(?:max_gap|adaptive sampling)\b|自适应采样/.test(topics)
     const budget = /上限|预算|限制|\b(?:limits?|cap|budget)\b/.test(topics)
@@ -336,7 +339,20 @@ export function lookupToolHint(files: SkillFile[], query: string, start?: number
 export function lookupSkill(files: SkillFile[], query: string, start?: number): string {
   const path = query.trim().slice(0, 256).replace(/^[`"']|[`"']$/g, "").replace(/\\/g, "/")
     .replace(/^(?:\.\/)+/, "").replace(/^Design-Particle-VFX\//i, "")
-  const file = files.find((entry) => entry.path.toLowerCase() === path.toLowerCase())
+  const normalized = path.toLowerCase()
+  const exact = files.find(entry => entry.path.toLowerCase() === normalized)
+  // A model often follows a document link by basename, or paginates a
+  // previous keyword search. Resolve only unambiguous paths.
+  const byName = exact || normalized.includes('/') ? [] : files.filter(entry => {
+    const name = entry.path.toLowerCase().split('/').at(-1)!
+    return name === normalized || name.replace(/\.(md|mcfunction)$/, '') === normalized
+  })
+  const file = exact ?? (byName.length === 1 ? byName[0] : undefined)
+  if (!file && start !== undefined && normalized && !normalized.includes('/') && !/\.(?:md|mcfunction)$/.test(normalized)) {
+    const best = lookupSkill(files, path).split(' · ')[0]
+    const target = files.find(entry => entry.path === best)
+    if (target) return excerpt(target, contentLines(target.content), start, resultLimit)
+  }
   if (file) return excerpt(file, contentLines(file.content), start ?? 1, resultLimit)
   if (start !== undefined || /\.(?:md|mcfunction)$/i.test(path)) {
     return t("skills.missingPath", { path: path.slice(0, 120) })

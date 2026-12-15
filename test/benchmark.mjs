@@ -14,7 +14,10 @@ const orbit = (await readFile('src/orbit.mcfunction','utf8')).replaceAll('\r',''
 const circle = (name, samples = 96) => 'pdraw particle compose ' + name + ' at ~ ~2 ~ { draw circle plane xz radius (2) render points samples ' + samples + ' { look { color = rgb(0.2,0.7,1); style soft_dot; size 0.12; glow additive; } } life 100; }'
 const layers = Array.from({length:32}, (_, i) => circle('halo_' + (i+1))).join('\n')
 const invalid = 'pdraw particle compose gather at ~ ~2 ~ {\n  let p = clamp(time.s / 5, 0, 1)\n  let g = ease_in_out(p)\n  draw curve vec3(g, sample.u, g) render points samples 64 { look { size 0.12; style soft_dot; } }\n  life 100\n}'
+const openBrief = process.env.PARTICLE_BRIEF || '使用 design-particle-vfx 做一个流畅炫酷的特效'
 const tasks = [
+  ['starter', orbit, openBrief, s => !!s.trim() && !s.endsWith(orbit)],
+  ['studio', '', openBrief, s => !!s.trim()],
   ['small', orbit, '只把 samples 280 改成 128、size 0.082 改成 0.10，其余字符保持原样。', s =>
     s === orbit.replace('samples 280','samples 128').replace('size 0.082','size 0.10')],
   ['repair', invalid, '修复当前报错，只改出错的函数调用，保留原有的缓动和其他参数。', s =>
@@ -48,14 +51,17 @@ try {
     if (!req.url().endsWith('/chat/completions')) return
     const body = req.postDataJSON()
     const receipt = body.messages.at(-1)
+    if (requests.length % 10 === 0) console.log('Request', requests.length + 1,
+      'available tools', body.tools?.map(tool => tool.function.name).join(',') ?? 'none')
     requests.push({effort:body.reasoning_effort,tool:receipt.role === 'tool' ? body.messages.findLast(m => m.role === 'assistant')?.tool_calls?.map(c=>c.function.name).join('+') : '-',
       chars: JSON.stringify(body.messages).length, resultChars:receipt.content?.length })
   })
   for (const [name, source, prompt, accepts] of tasks) {
-    if (!filter.size && ['sculpture','vanilla'].includes(name)) continue
+    const creative = ['starter','studio','sculpture'].includes(name)
+    if (!filter.size && (creative || name === 'vanilla')) continue
     if (filter.size && !filter.has(name)) continue
     requests = []
-    await page.evaluate(async code => {
+    if (name !== 'starter') await page.evaluate(async code => {
       const w = await import('/src/workspace.ts')
       await w.switchProject()
       if (code) w.replaceSource(code,'测试样本')
@@ -63,11 +69,11 @@ try {
     if (name === 'repair') await page.locator('.diagnostic').waitFor()
     else await page.locator('.diagnostic').waitFor({state:'hidden'})
     const start = Date.now()
-    const summary = await page.evaluate(async question => {
+    const summary = await page.evaluate(async ({question, creative}) => {
       const w = await import('/src/workspace.ts')
       w.change({draft:question})
-      const timer = setTimeout(() => w.stop(), 100000)
-      try { await w.send() } finally { clearTimeout(timer) }
+      const timer = setTimeout(() => w.stop(), creative ? 1800000 : 100000)
+      try { await w.send(creative ? 'auto' : 'quick') } finally { clearTimeout(timer) }
       const {entries,usage,source} = w.currentProject()
       const sum = k => Math.round(usage.reduce((n,x)=> n+x[k],0))
       return {source, answer:entries.findLast(e=>e.role==='assistant')?.text || '',
@@ -76,7 +82,7 @@ try {
         errors:entries.filter(e=>e.role==='error').length,
         committed:entries.at(-1)?.text === '已提交修改',
         calls:usage.length,input:sum('input'),output:sum('output'),cached:sum('cached'),cacheReported:usage.filter(u=>u.cacheReported).length,estimated:usage.some(u=>u.estimated),apiMs:sum('durationMs')}
-    },prompt)
+    },{question:prompt,creative})
     const {source:final,answer,drafts,...stats} = summary
     const elapsed = Date.now()-start
     const pass = !errors.length && (name==='reference' ? !stats.committed : stats.committed) && accepts(final,answer)
@@ -84,6 +90,14 @@ try {
     console.log(name,pass?'PASS':'FAIL',stats.calls, result.tokens, elapsed, 'errors', stats.errors)
     if (final) await writeFile(resolve(output,name+'.mcfunction'),final)
     for (const [index, source] of drafts.entries()) await writeFile(resolve(output,name+'.draft-'+index+'.mcfunction'),source)
+    if (creative && stats.committed && final) {
+      const pages = await page.evaluate(async source => {
+        const { viewer } = await import('/src/bridge.ts')
+        return (await viewer.filmstrip({frames:12},source)).images
+      },final)
+      for (const [i,data] of pages.entries())
+        await writeFile(resolve(output,name+'.page-'+(i+1)+'.jpg'),Buffer.from(data.split(',')[1],'base64'))
+    }
     results.push(result)
     await writeFile(resolve(output,'summary.json'),JSON.stringify({model,results},null,2))
   }

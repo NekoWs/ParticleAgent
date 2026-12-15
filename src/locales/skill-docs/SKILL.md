@@ -3,7 +3,7 @@ name: design-particle-vfx
 description: Design, write, tune, and validate Minecraft ParticleDrawing effects in v2 commands, .mcfunction files, and data packs. Choose vanilla particles, physics-based emitters, ribbons, hollow sculptures, or multistage 3D sequences and verify them with ParticleViewer.
 ---
 
-# Particle VFX Design (Design-Particle-VFX v5.2)
+# Particle VFX Design (Design-Particle-VFX v5.3)
 
 ParticleAgent revision for ParticleDrawing `1.0.36-ALPHA` and the bundled ParticleViewer. Check the target game version first. For `1.0.34-ALPHA`, use explicit `at ~ ~ ~`, fixed `samples`, `rgb`, and basic arithmetic. Avoid relying on newer `max_gap`, `hsv`, and `bezier` support.
 
@@ -167,6 +167,8 @@ pdraw particle compose vfx_demo_kinetic at ~ ~1.2 ~ { \
 | **Size hierarchy** | `scale = 0.2 + 0.8 * pow(rand(17 + sample.index), 2.6);` | In a `compose` look, this creates a few larger points. In block emitter `init`, use `rand01(0)` with a nonnegative integer literal for the channel. |
 
 ## 5. Reference guides and 59 examples
+
+- **From a blank canvas to a finished scene** → [references/production.md](references/production.md)
 
 - **Aesthetics and low-particle micro-voxel modeling (sword, stone columns, enchanting table, and luminous tome with turning pages, explained line by line)** → [references/aesthetic-and-micro-sculpting.md](references/aesthetic-and-micro-sculpting.md)
 - **Commands, formulas, sample budgets, and groups** → [references/syntax-and-dsl.md](references/syntax-and-dsl.md)

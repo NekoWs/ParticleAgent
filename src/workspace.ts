@@ -2,6 +2,7 @@ import { matchesLabel, projectTitle, subscribeLanguage, t } from './i18n.ts'
 import { activate, activeProject, listProjects, readProject, saveProject } from './storage.ts'
 import { useSyncExternalStore } from 'react'
 import { runAgent } from './agent.ts'
+import { wantsProduction, type CreationMode } from './production.ts'
 import { viewer } from './bridge.ts'
 import { maxSourceLength, type SharedView } from './viewer-protocol.ts'
 import { isImageFile } from 'particle-viewer/src/ui/share-clipboard.ts'
@@ -217,7 +218,7 @@ export function stop(interject = false) {
   persist()
 }
 
-export async function send() {
+export async function send(mode: CreationMode = 'auto') {
   const { draft, images } = state.project
   if (!draft.trim() && !images.length) return
   const config = state.settings
@@ -233,6 +234,11 @@ export async function send() {
   run = controller
   const project = state.project
   const prompt = draft.trim() || t('project.imagePrompt')
+  const starter = project.titleKind === 'project.default' && !project.entries.length && project.source.endsWith(orbit)
+  if (mode === 'auto' && starter && wantsProduction(prompt, false, mode)) mode = 'studio'
+  // A replacement for the untouched demonstration should not inherit its
+  // scripted camera. Retain the user's view on subsequent revisions.
+  let frameStarter = starter && mode === 'studio'
   const user: Entry = { id: uid(), role: 'user', text: prompt, images }
   change({ entries: [...project.entries, user], draft: '', images: [],
     ...((project.titleKind === 'project.new' || (!project.titleKind && matchesLabel(project.title, 'project.new')))
@@ -244,17 +250,20 @@ export async function send() {
       source: () => state.project.source,
       revision: () => revision,
       diagnostic: code => viewer.diagnostic(code),
-      validate: code => viewer.validate(code, false),
+      validate: (code, audit) => viewer.validate(code, false, audit),
       preview: code => viewer.show(code, true),
       capture: timeline => viewer.capture(timeline, state.project.source),
       filmstrip: options => viewer.filmstrip(options, state.project.source, controller.signal),
-      apply(code, reset) {
+      apply(code, reset, audit) {
         clearTimeout(editTimer)
         editTimer = 0
         checkpoint(t('project.manual'))
         change({ source: code })
         checkpoint(t('project.draft'))
-        return viewer.validate(code, reset)
+        return viewer.validate(code, reset || (frameStarter && audit), audit).then(result => {
+          if (!result.error) frameStarter = false
+          return result
+        })
       },
       entry: append,
       stream(text, action, code, reasoning) {
@@ -267,7 +276,7 @@ export async function send() {
         if (state.project.id === project.id) change({ usage: [...state.project.usage, record] })
         else void saveProject(project, record).then(({ index }) => update({ projects: index })).catch(() => update({ failure: true }))
       },
-    }, controller.signal)
+    }, controller.signal, mode)
     if (controller.signal.aborted || state.project.id !== project.id) return
     if (result.wrote) {
       const version = state.project.versions.at(-1)

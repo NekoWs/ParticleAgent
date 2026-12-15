@@ -3,9 +3,11 @@ import { core } from './locales/core.ts'
 import { chat } from './locales/chat.ts'
 import { agent } from './locales/agent.ts'
 import { skills } from './locales/skills.ts'
+import { production } from './locales/production.ts'
+import { visualAudit } from './locales/visual-audit.ts'
 import { preview } from './locales/preview.ts'
 
-export const catalog = { ...core, ...chat, ...agent, ...skills, ...preview, ...exampleTitles } as const satisfies Record<string, readonly [string, string]>
+export const catalog = { ...core, ...chat, ...agent, ...skills, ...preview, ...visualAudit, ...production, ...exampleTitles } as const satisfies Record<string, readonly [string, string]>
 export type MessageKey = keyof typeof catalog
 export type Language = 'zh-CN' | 'en'
 const preference = 'pa.language'

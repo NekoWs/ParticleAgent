@@ -7,6 +7,7 @@ import { locatedDiagnosticText } from 'particle-viewer/src/i18n/diagnostics.ts';
 import { setLanguage as setViewerLanguage, t } from 'particle-viewer/src/i18n/locale.ts';
 import { isLanguage, language, setLanguage, t as label, translateLabel, type Language } from './i18n.ts';
 import { composePlayback } from 'particle-viewer/src/preview/compose-playback.ts';
+import { sceneBounds } from 'particle-viewer/src/preview/scene-bounds.ts';
 import { createPreview } from 'particle-viewer/src/preview/create-preview.ts';
 import { filmstripTimes } from 'particle-viewer/src/preview/filmstrip.ts';
 import { EMPTY_FRAME, TICKS_PER_SECOND, type Frame, type Preview } from 'particle-viewer/src/preview/model.ts';
@@ -17,6 +18,7 @@ import { isShareCamera } from 'particle-viewer/src/ui/share-payload.ts';
 import { validOutputSize, type OutputSize } from 'particle-viewer/src/ui/output-size.ts';
 import { maxFilmstripFrames, maxSourceLength, type ViewerCommand, type ViewerEvent } from './viewer-protocol.ts';
 import { checkTimeline, emptyOutputWarning, formulaHint, outputError, yieldToBrowser } from './validation.ts';
+import { reviewTimes } from './review-times.ts';
 import { createVisualReview, reviewProgress } from './visual-review.ts';
 
 type LoadCommand = Extract<ViewerCommand, { type: 'load' }>;
@@ -109,7 +111,11 @@ function localizePreview(next: Language) {
   frameError = localize(frameError);
 }
 
-async function verify({ id, source }: LoadCommand, command: ParsedCommand | undefined, duration: number, first: Frame, fitMotion: boolean) {
+function span(box: ReturnType<typeof sceneBounds>) {
+  return box.min.distanceTo(box.max);
+}
+
+async function verify({ id, source, audit, camera, reset }: LoadCommand, command: ParsedCommand | undefined, duration: number, first: Frame, fitMotion: boolean) {
   const startCameraInput = cameraInput;
   const current = () => activeId === id;
   let checked = 0;
@@ -117,6 +123,7 @@ async function verify({ id, source }: LoadCommand, command: ParsedCommand | unde
   let timedOut: boolean | undefined;
   let warning: string | undefined;
   let review: string | undefined;
+  let moments: number[] | undefined;
   try {
     const missing = await assets.prepareActive();
     if (!current()) return;
@@ -134,7 +141,7 @@ async function verify({ id, source }: LoadCommand, command: ParsedCommand | unde
         if (parsed.issue) throw parsed.issue;
         if (!parsed.command) throw new CommandIssue('issue.empty', 0);
         const simulation = createPreview(parsed.command, loadPoints);
-        const result = await checkTimeline(simulation, current, e => diagnostic(e, source), hint, undefined, first);
+        const result = await checkTimeline(simulation, current, e => diagnostic(e, source), hint, undefined, first, !!audit);
         if (!current()) return;
         timedOut = result.timedOut;
         checked = result.checked;
@@ -143,11 +150,29 @@ async function verify({ id, source }: LoadCommand, command: ParsedCommand | unde
         if (!runtimeError) {
           warning = emptyOutputWarning(command, duration, count, result.transparent);
           review = result.review;
+          moments = result.moments;
           // At t=0 an emitter can have just one particle at its origin. Use
           // the measured trajectory, unless a shot or user navigation owns the view.
-          if (fitMotion && preview && !preview.camera && startCameraInput === cameraInput && result.bounds?.length) {
-            viewport?.setPreview({ ...preview, bounds: [...preview.bounds, ...result.bounds] }, true, first);
-            viewport?.setFrame(frame);
+          if ((reset || fitMotion) && !camera && preview && !preview.camera && startCameraInput === cameraInput && result.bounds?.length) {
+            // Initially hidden, extrapolated particles can lie billions of
+            // blocks away. Only replace gross outliers, never a normal shot.
+            const visible = { ...preview, bounds: result.bounds };
+            const box = sceneBounds(visible);
+            const oversized = span(sceneBounds(preview, first)) > 12 * Math.max(2, span(box));
+            if (oversized && viewport) {
+              // Capture can start in the same tick. Snap to the visible
+              // volume, otherwise the first review sees an unfinished pan.
+              const center = box.getCenter(box.min.clone());
+              const aspect = host.clientWidth / Math.max(1, host.clientHeight);
+              const angle = Math.atan(Math.tan(19 * Math.PI / 180) * Math.min(1, aspect));
+              const distance = Math.min(1500, Math.max(4.8, span(box) * .55 / Math.sin(angle)));
+              const eye = center.clone().set(.66, .7, 1).setLength(distance).add(center);
+              viewport.setPreview(visible, true, EMPTY_FRAME);
+              viewport.setPreview(visible, false, EMPTY_FRAME, [eye.x, eye.y, eye.z, center.x, center.y, center.z, 38]);
+            } else if (fitMotion) {
+              viewport?.setPreview({ ...preview, bounds: [...preview.bounds, ...result.bounds] }, true, first);
+            }
+            if (fitMotion || oversized) viewport?.setFrame(frame);
           }
         }
       }
@@ -156,7 +181,7 @@ async function verify({ id, source }: LoadCommand, command: ParsedCommand | unde
     if (!current()) return;
     runtimeError = diagnostic(error, source);
   }
-  reply({ type: 'loaded', id, duration, count, checked, timedOut, error: runtimeError ?? frameError ?? assetError, warning, review });
+  reply({ type: 'loaded', id, duration, count, checked, timedOut, error: runtimeError ?? frameError ?? assetError, warning, review, moments });
 }
 
 function load(request: LoadCommand) {
@@ -179,8 +204,13 @@ function load(request: LoadCommand) {
     // Commit the new model only after its initial frame has evaluated successfully.
     const cameraChanged = next?.camera && JSON.stringify(next.camera) !== JSON.stringify(preview?.camera);
     const fitMotion = (reset || !preview) && (command?.kind === 'emitter' || first.count < 2);
+    // Avoid moving the grid/camera toward invisible points outside PV's
+    // far plane during initial loading, including saved projects.
+    const extreme = next && reset && !request.camera && !next.camera && span(sceneBounds(next, first)) > 20_000;
     if (!request.camera && hasCamera && ((!reset && preview && !cameraChanged) || !next)) {
       viewport.setPreview(next, false, first, viewport.cameraPose());
+    } else if (extreme && next) {
+      viewport.setPreview({ ...next, bounds: [] }, true, EMPTY_FRAME);
     } else {
       viewport.setPreview(next, true, first);
       if (next && (request.camera || next.camera)) {
@@ -220,7 +250,7 @@ function load(request: LoadCommand) {
     if (next?.reloadTextures) assets.reload();
     viewport.setFrame(frame);
     buffer?.prepare(0);
-    if (request.verify) void verify(request, command, player.duration, first, fitMotion);
+    if (request.verify || extreme) void verify(request, command, player.duration, first, fitMotion);
     else reply({ type: 'loaded', id, duration: player.duration, count: first.count, error: runtimeError });
   } catch (error) {
     loadError = diagnostic(error, source);
@@ -337,7 +367,7 @@ async function captureTimeline(
   }
 }
 
-async function captureFrame({ id, timeline, frames, start, end }: Extract<ViewerCommand, { type: 'capture' }>) {
+async function captureFrame({ id, timeline, frames, start, end, moments }: Extract<ViewerCommand, { type: 'capture' }>) {
   const request = { id, cancelled: false };
   activeCapture = request;
   const source = activeSource;
@@ -356,7 +386,9 @@ async function captureFrame({ id, timeline, frames, start, end }: Extract<Viewer
       if (!preview || !source.trim()) throw new Error(label('capture.noMotion'));
       const duration = preview.duration;
       const times = frames === undefined ? reviewProgress.map(fraction => duration * fraction / TICKS_PER_SECOND) :
-        captureTimes(duration, frames, start, end);
+        moments?.length && start === undefined && end === undefined
+          ? reviewTimes(duration / TICKS_PER_SECOND, frames, moments)
+          : captureTimes(duration, frames, start, end);
       const ratio = Math.min(1, (frames === undefined ? 480 : 420) / Math.max(view.width, view.height));
       const size = { width: Math.max(1, Math.round(view.width * ratio)), height: Math.max(1, Math.round(view.height * ratio)) };
       const images = await captureTimeline(viewport, source, current, size, times, frames !== undefined);

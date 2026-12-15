@@ -107,9 +107,9 @@ export class ViewerBridge {
     return this.failure || (this.state.id === this.active.id ? this.state.error : undefined)
   }
 
-  async validate(source: string, reset: boolean) {
+  async validate(source: string, reset: boolean, audit = false) {
     const id = ++this.sequence
-    const result = await this.request({ type: 'load', source, reset, id, verify: true })
+    const result = await this.request({ type: 'load', source, reset, id, verify: true, ...(audit && { audit }) })
     if (id !== this.active.id) return { error: t('validation.cancelled'), duration: 0, count: 0 }
     if (result?.type === 'loaded' && (result.error || result.checked === Math.ceil(result.duration) + 1)) return result
     return { error: t('validation.incomplete'), duration: 0, count: 0 }

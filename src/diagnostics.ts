@@ -12,7 +12,9 @@ export function explainIssue(source: string, issue: string) {
   const left = line.slice(Math.max(0, column - 60), column)
   const right = line.slice(column, column + 60)
   const hint = (text: string) => t('agent.hintSeparator', { issue, text })
-  if (/[“"']#[”"']/.test(issue)) return hint(t('agent.hintComment'))
+  if (/^\s*pos(?:ition)?\b/.test(right) && /let\/color\/alpha|look/i.test(issue))
+    return hint(t('production.hintPos'))
+  if (/^\s*#/.test(right) || /[“"']#[”"']/.test(issue)) return hint(t('agent.hintComment'))
   if (/(?:需要 |\bexpected )["'“]?(?:at)\b/i.test(issue) && /\bparticle compose\b/.test(left))
     return hint(t('agent.hintAt'))
   if (/radius\s*$/.test(left) && !right.startsWith('('))
@@ -43,7 +45,48 @@ export function unwrapDocument(input: string) {
     '$1pdraw particle $2')
   // Handle a scalar circle radius and a trailing root lifetime only on
   // single-command compose lines. Never reinterpret expressions or comments.
+  let depth = 0
+  let lookDepth = 0
+  let statement = false
+  let block = false
+  let comment = false
   return commands.split('\n').map(line => {
+    if (!depth) block = /^\s*pdraw particle (?:compose|emitter)\s/.test(line)
+    if (block) {
+      // ParticleViewer recognizes # only between commands. Preserve generated
+      // section labels as block comments without touching texture frame suffixes.
+      if (depth && !comment && /^\s*#/.test(line))
+        return line.replace(/^(\s*)#\s*(.*)$/, (_, space, note) => space + '/* ' + note.replaceAll('*/', '* /') + ' */')
+      if (comment && !line.includes('*/')) return line
+      const offset = comment ? line.indexOf('*/') + 2 : 0
+      comment = false
+      const body = line.slice(offset)
+      // Work at statement boundaries inside look only. 'let size = 1;'
+      // and size used as a binding or in an emitter frame are already valid.
+      const tokens = /"(?:\\.|[^"\\])*"|\/\/.*|\/\*.*?(?:\*\/|$)|\blook\s*\{|[{};]|\bsize\s*=\s*\d*\.?\d+(?=\s*;)|[^\s{};"/]+|\S/g
+      let cursor = 0
+      let fixed = ''
+      for (const match of body.matchAll(tokens)) {
+        const token = match[0]
+        if (token.startsWith('/*')) {
+          comment = !token.endsWith('*/')
+          continue
+        }
+        if (token.startsWith('//')) break
+        if (token === '{' || /^look\s*\{$/.test(token)) {
+          depth++
+          if (token !== '{') lookDepth = depth
+        } else if (token === '}') {
+          if (depth === lookDepth) lookDepth = 0
+          depth = Math.max(0, depth - 1)
+        } else if (lookDepth && depth === lookDepth && statement && /^size\s*=/.test(token)) {
+          fixed += body.slice(cursor, match.index) + token.replace(/^size\s*=\s*/, 'size ')
+          cursor = match.index + token.length
+        }
+        statement = /^(?:[;{]|look\s*\{)$/.test(token)
+      }
+      if (cursor) line = line.slice(0, offset) + fixed + body.slice(cursor)
+    }
     if (!/^\s*pdraw particle compose\s/.test(line) || line.includes('#') || line.includes('//')) return line
     const circle = line.replace(/\b(draw\s+circle\s+plane\s+\w+\s+radius\s+)(\d+(?:\.\d+)?)(?=\s+render\b)/g, '$1($2)')
     if (!/}\s*life\s+\d+;?\s*$/.test(circle) || circle.split('{').length !== circle.split('}').length) return circle
