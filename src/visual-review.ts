@@ -185,6 +185,7 @@ function timelineSample(frame: Frame, tick: number) {
   if (!alpha && (pointCount > auditSamples || frame.segments.length > auditSamples || (frame.trails?.length ?? 0) > auditSamples)) scan(true)
   return {
     tick, light, visible: alpha > 0, anchors,
+    min: [minX,minY,minZ], max: [maxX,maxY,maxZ],
     span: alpha ? [maxX - minX, maxY - minY, maxZ - minZ] : [0, 0, 0],
     color: light ? [red / light, green / light, blue / light] as RGB : undefined,
   }
@@ -197,6 +198,10 @@ const hex = (color: RGB) => '#' + color.map(channel => Math.round(255 * channel)
 
 function createTimelineAudit(duration: number) {
   const recent: AuditSample[] = []
+  // Accumulate visible extents across the entire shot. Initial coordinates
+  // of dormant particles may be well outside their actual motion.
+  const low: [number,number,number] = [Infinity,Infinity,Infinity]
+  const high: [number,number,number] = [-Infinity,-Infinity,-Infinity]
   const pulses: { row: AuditSample; prominence: number }[] = []
   let firstVisible: number | undefined
   let lastVisible: AuditSample | undefined
@@ -212,6 +217,10 @@ function createTimelineAudit(duration: number) {
     const row = timelineSample(frame, tick)
     const previous = recent.at(-1)
     if (row.visible) {
+      for (let axis = 0; axis < 3; axis++) {
+        low[axis] = Math.min(low[axis], row.min[axis])
+        high[axis] = Math.max(high[axis], row.max[axis])
+      }
       firstVisible ??= tick
       lastVisible = row
       if (!peak || row.light > peak.light) peak = row
@@ -300,10 +309,10 @@ function createTimelineAudit(duration: number) {
     if (shift && Math.min(shift.from.light, shift.to.light) >= .12 * peak.light) key.push(shift.from.tick, shift.to.tick)
     return [...new Set(key)].map(seconds)
   }
-  return { observe, finish, moments }
+  return { observe, finish, moments, bounds: () => lastVisible ? [low, high] : [] }
 }
 
-export function createVisualReview(duration: number, camera?: Preview['camera'], audit = true) {
+export function createVisualReview(duration: number, camera?: Preview['camera'], audit = false) {
   const outside = verticalFrustum(camera)
   const ticks = reviewProgress.map(fraction => Math.min(Math.round(duration * fraction), duration))
   const rows: ReturnType<typeof sampleFrame>[] = []
@@ -326,10 +335,11 @@ export function createVisualReview(duration: number, camera?: Preview['camera'],
     finish(count: number) {
       const transparent = count > 0 && !hasAlpha
       const audit = timeline?.finish()
+      const bounds = rows.flatMap(row => row.bounds).concat(timeline?.bounds() ?? [])
       const withAudit = (review?: string) => [review, audit].filter(Boolean).join('\n')
       if (!rows.some(row => row.alpha) && firstVisible?.row.alpha) {
         const { tick, row } = firstVisible
-        return { transparent, review: withAudit(t('agent.sampleMissing', { tick, count: row.count }) +
+        return { transparent, bounds, review: withAudit(t('agent.sampleMissing', { tick, count: row.count }) +
           t('agent.sampleMissingDetail', { alpha: compact(row.alpha / row.sampled), span: row.span.map(compact).join('×') })) }
       }
       if (!rows.some(row => row.sampled)) return { transparent, ...(audit ? { review: audit } : {}) }
@@ -345,7 +355,7 @@ export function createVisualReview(duration: number, camera?: Preview['camera'],
       const framing = rows.slice(1, 3).some(row => row.sampled >= 8 && row.clipped > row.alpha * .25)
         ? t('agent.sampleFraming') : ''
       const review = t('agent.sampleReview', { counts, alpha, brightness, span }) + color + framing
-      return { transparent, review: withAudit(review), bounds: rows.flatMap(row => row.bounds) }
+      return { transparent, review: withAudit(review), bounds }
     },
   }
 }

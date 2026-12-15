@@ -32,7 +32,7 @@ try {
       const { command, issue } = parseCommand(file.content)
       if (issue) throw issue
       const simulation = createPreview(command)
-      const result = await checkTimeline(simulation, () => true, String)
+      const result = await checkTimeline(simulation, () => true, String, undefined, undefined, undefined, true)
       checked += result.checked
       assert.ifError(result.error ?? emptyOutputWarning(command, simulation.duration, result.count, result.transparent))
       assert.equal(result.checked, Math.ceil(simulation.duration) + 1)

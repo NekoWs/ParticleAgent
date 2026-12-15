@@ -7,7 +7,7 @@ import { checkTimeline } from '../src/validation.ts'
 const empty: Frame = { points: [], segments: [], count: 0 }
 const point: Point = { position: [0, 0, 0], color: [1, 1, 1, 1], scale: 1, look: {} }
 const timeline = (duration: number, frame: (tick: number) => Frame) =>
-  checkTimeline({ duration, frame }, () => true, String)
+  checkTimeline({ duration, frame }, () => true, String, undefined, undefined, undefined, true)
 
 function sprite(alpha: number, color: [number, number, number] = [1, 1, 1], x = 0): Frame {
   return { ...empty, count: 1, points: [{ ...point, color: [...color, alpha], position: [x, 0, 0] }] }
@@ -68,4 +68,15 @@ test('includes ribbon edges and lingering colored trails in the audit even with 
   assert.ifError(result.error)
   assert.match(result.review!, /跨度 XYZ 约 0×2×0 格/)
   assert.match(result.review!, /明显色变 .*（#f[0-9a-f]{5}→#0[0-9a-f]{5}）/)
+})
+
+test('studio bounds ignore dormant outliers and keep brief excursions between review frames', async () => {
+  const result = await timeline(40, i => sprite(i ? 1 : 0, [1,1,1], !i ? -15000 : i === 13 ? 12 : i / 40))
+  assert.ok(result.bounds)
+  const x = result.bounds.map(p => p[0])
+  assert.equal(Math.max(...x),12)
+  assert.ok(Math.min(...x) >= 0)
+  const quick = await checkTimeline({duration:40,frame:() => sprite(1)}, () => true, String, undefined, undefined, undefined, false)
+  assert.equal(quick.moments,undefined)
+  assert.doesNotMatch(quick.review!,/亮度总量峰值/)
 })

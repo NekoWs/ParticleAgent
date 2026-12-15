@@ -80,7 +80,7 @@ export async function checkTimeline(
   hint?: FormulaHint,
   budget = 20_000,
   firstFrame?: Frame,
-  audit = true,
+  audit = false,
 ): Promise<Validation> {
   const start = performance.now()
   const end = start + budget

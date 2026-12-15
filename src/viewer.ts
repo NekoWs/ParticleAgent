@@ -158,7 +158,10 @@ async function verify({ id, source, audit, camera, reset }: LoadCommand, command
             // blocks away. Only replace gross outliers, never a normal shot.
             const visible = { ...preview, bounds: result.bounds };
             const box = sceneBounds(visible);
-            const oversized = span(sceneBounds(preview, first)) > 12 * Math.max(2, span(box));
+            // Studio has samples from every tick, so even moderate outliers
+            // can be removed without dropping a brief excursion between shots.
+            const tolerance = audit ? 1.8 : 12;
+            const oversized = span(sceneBounds(preview, first)) > tolerance * Math.max(2, span(box));
             if (oversized && viewport) {
               // Capture can start in the same tick. Snap to the visible
               // volume, otherwise the first review sees an unfinished pan.
