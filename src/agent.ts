@@ -1,4 +1,4 @@
-import { productionGuide, reviewScene, wantsProduction, type CreationMode } from './production.ts'
+import { productionGuide, reviewScene, selectTreatment, timingHint, wantsProduction, type CreationMode, type ReviewEvidence } from './production.ts'
 import { language, t } from './i18n.ts'
 import { agent } from './locales/agent.ts'
 import { complete, estimatedInput, estimatedTokens, type Message, type Model, type Connection, type Tool, type Call, type Usage } from './api.ts'
@@ -71,6 +71,7 @@ const actionKeys = new Map<string, keyof typeof agent>([
 ])
 
 function actionName(name: string) {
+  if (name === 'inspect') return t('production.inspect')
   if (name === 'plan') return t('production.plan')
   const key = actionKeys.get(name)
   return key ? t(key) : undefined
@@ -79,6 +80,14 @@ function actionName(name: string) {
 function callArg(arg: unknown, allowEmpty = false) {
   if (typeof arg !== 'string' || (!allowEmpty && !arg.trim())) throw new Error(t('agent.stringArgument'))
   return arg
+}
+
+// A plan is descriptive text only. Some models return a list of beats or
+// named proposals even when the tool requests a string. Keep their content.
+function proposalPart(value: unknown, limit: number) {
+  if (value && typeof value === 'object' && Object.keys(value).length)
+    value = JSON.stringify(value)
+  return callArg(value).trim().slice(0,limit)
 }
 
 function taskMessages(user: Entry, source: string, model: Model, error?: string, guidance?: string) {
@@ -122,14 +131,20 @@ export async function runAgent(connection: Connection, model: Model, history: En
   let needsPolish = false
   let requestedWork = false
   let lastReview = ''
-  let confirmReview = false
+  let previous: ReviewEvidence | undefined
   const availableTools = (read: boolean) => {
-    if (studio && !plan) return [tool('plan', t('production.planTool'), { concept:text, structure:text, beats:text })]
+    if (studio && !plan) return [tool('plan', t('production.planTool'), { concept:text, structure:text, beats:text, alternatives:text })]
     const tools = modelTools(model.vision, exists(), read, hooks.source().length > 3600, frameCount)
-    if (studio && exists()) tools[0].function.description = t('production.read')
+    if (studio && exists()) {
+      tools[0].function.description = t('production.read')
+      if (model.vision) tools.push(tool('inspect', t('production.inspectHelp'), { time:{type:'number',minimum:0} }))
+    }
     return tools
   }
   const rounds: Message[][] = []
+  // The artist often needs to read the code before it can act on a photo.
+  // Keep only the newest sheet on this revision in roomy studio sessions.
+  const keepFootage = studio && model.vision && model.context >= 32768
   const context = new WorkContext(history)
   const reads = new Map<Message[], (ReadRange & { revision: number })[]>()
   const queries = new Map<Message[], Set<string>>()
@@ -174,9 +189,18 @@ export async function runAgent(connection: Connection, model: Model, history: En
       const args = (name === 'edit' || name === 'write' ? mergeEdits(calls) : undefined) ?? JSON.parse(call.function.arguments || '{}')
       const line = Number.isSafeInteger(args.start) && args.start > 0 ? args.start : 1
       if (name === 'plan' && studio && !plan) {
-        plan = [args.concept, args.structure, args.beats].map(value => callArg(value).trim().slice(0, 1100)).join('\n')
+        plan = [args.concept, args.structure, args.beats].map(value => proposalPart(value, 1100)).join('\n')
         detail = plan
-        result = t(hadSource ? 'production.existing' : 'production.planned')
+        const candidates = args.alternatives
+        const alternatives = typeof candidates === 'string' ? candidates.trim().slice(0,1700) :
+          candidates && typeof candidates === 'object' && Object.keys(candidates).length ? proposalPart(candidates,1700) : ''
+        if (alternatives && model.context >= 8192) {
+          hooks.entry({role:'action',text:action,detail:plan + '\n' + alternatives})
+          recorded = true
+          plan = await selectTreatment(connection, model, user, plan, alternatives, hooks, signal, () => hooks.revision() === revision)
+        }
+        result = (alternatives ? t('production.direction',{plan}) + '\n' : '') +
+          t(hadSource ? 'production.existing' : 'production.planned')
         prefix = undefined
       } else if (name === 'skill') {
         detail = callArg(args.query)
@@ -203,6 +227,12 @@ export async function runAgent(connection: Connection, model: Model, history: En
         result = (issue ? t('agent.editorError', { issue: explainIssue(code, issue).slice(0, 480) }) + '\n' : '') +
           (duplicate ? t('agent.readDuplicate') : content || t('agent.readEmpty'))
         detail = find ? t('agent.readLocate', { find: find.slice(0, 64) }) : t('agent.readStart', { line })
+      } else if (name === 'inspect' && studio && model.vision && exists()) {
+        const time = args.time
+        if (!Number.isFinite(time) || time < 0) throw new Error(t('agent.filmstripTimeBounds'))
+        const strip = await hooks.filmstrip({frames:1, start:time, inspect:true})
+        pictures = strip.images
+        detail = result = t('production.inspected', {time:strip.times[0].toFixed(2)})
       } else if (name === 'snapshot' && model.vision) {
         if (args.timeline === true || args.frames !== undefined || args.start !== undefined || args.end !== undefined) {
           action = t('agent.filmstripAction')
@@ -264,22 +294,34 @@ export async function runAgent(connection: Connection, model: Model, history: En
         result = error ? t('agent.validationFailure', { issue: explainIssue(code, error).slice(0, 480) })
           : t('agent.validationResult', { status: t(warning ? 'agent.previewWarning' : 'agent.previewPassed'), duration: check.duration, peak }) +
             (check.review && brief() ? '\n' + check.review : '') +
-            (check.warning ? t('agent.validationWarning', { warning: check.warning }) : writing ? next : '')
+            (check.warning ? t('agent.validationWarning', { warning: check.warning }) : '')
+        if (!error && studio) {
+          const timing = timingHint(code)
+          if (timing) {
+            warning = true
+            detail += '\n' + timing
+            result += '\n' + timing
+          }
+        }
+        const stats = result
+        if (!error && !check.warning && writing) result += next
         if (studio && !failed && writing) {
           needsPolish = false
           const independent = reviewed.size < 3 && !reviewed.has(code)
-          // After the last FIX show the revised footage directly to the author
-          // once, without another judge call or an automatic review loop.
-          if ((independent || confirmReview) && check.duration > 0) {
+          // Later revisions still need fresh footage. Return it on this
+          // tool call without adding a judge request or another author round.
+          if ((independent || model.vision) && check.duration > 0) {
             if (independent) reviewed.add(code)
             hooks.entry({ role: warning ? 'warning' : 'action', text: action, detail })
             recorded = true
-            const verdict = await reviewScene(connection, model, user, plan, result, {frames:frameCount, moments:check.moments}, hooks, signal,
-              () => hooks.revision() === version && hooks.source() === code, confirmReview ? lastReview : undefined)
+            const sampleTimes = independent && previous?.duration === check.duration ? previous.strip?.times : undefined
+            const verdict = await reviewScene(connection, model, user, plan, stats,
+              {frames:frameCount, moments:check.moments, sampleTimes}, hooks, signal,
+              () => hooks.revision() === version && hooks.source() === code, independent ? undefined : lastReview, previous)
+            if (verdict.feedback) previous = {feedback:verdict.feedback, duration:check.duration, strip:verdict.strip}
             if (verdict.fix || !verdict.feedback) reviewImages = verdict.images
-            lastReview = verdict.feedback
+            lastReview = verdict.fix ? verdict.feedback : ''
             needsPolish = verdict.fix
-            confirmReview = reviewed.size === 3 && verdict.fix && model.vision
             result += '\n' + verdict.result
           }
         }
@@ -322,7 +364,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
       if (prefix?.revision !== revision || prefix.language !== lang) {
         const design = brief()
         const guidance = studio
-          ? [plan ? t('production.remember', {plan}) : t('production.start'), !wrote ? guide : '',
+          ? [plan ? t('production.remember', {plan}) : t('production.start'), plan && !wrote ? guide : '',
               plan && !wrote ? t('production.build') : '', lastReview && error ? t('production.old', {feedback:lastReview}) : '']
               .filter(Boolean).join('\n')
           : design && verified !== revision
@@ -381,7 +423,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
       signal.throwIfAborted()
       hooks.usage(usageWithContext(completion.usage))
       if (studio && hooks.revision() !== revision) throw new Error(t('agent.documentChanged'))
-      context.retireScreenshots(rounds.at(-1))
+      if (!keepFootage) context.retireScreenshots(rounds.at(-1))
       // Some providers count prior reasoning in the next prompt. A transient
       // surcharge is not a new chars/token ratio for every later read.
       budgetScale = Math.max(budgetScale, Math.min(2.5, completion.usage.input / estimate * 1.08))
@@ -455,11 +497,17 @@ export async function runAgent(connection: Connection, model: Model, history: En
         }
         seen.add(key)
         hooks.stream('', actionName(name) ?? '', '')
+        const capturedRevision = hooks.revision()
         const pictures = await invoke(call, round, calls)
+        // A batched inspect(A) + edit(B) must not present A as footage of B.
+        if (hooks.revision() !== capturedRevision) images.length = 0
         if (writing) mutation = round.at(-1)
         if (pictures) images.push(...pictures)
       }
-      if (images.length) round.push({ role: 'user', content: images.map(url => ({ type: 'image_url', image_url: { url } })) })
+      if (images.length) {
+        if (keepFootage) for (const older of rounds) context.retireScreenshots(older)
+        round.push({ role: 'user', content: images.map(url => ({ type: 'image_url', image_url: { url } })) })
+      }
       // The editor holds the latest draft. Never resend a long patch or stale reads.
       if (written !== undefined && written !== revision && written === hooks.revision()) {
         for (const previous of rounds) {

@@ -1,5 +1,5 @@
 import { t } from './i18n.ts'
-// Design-Particle-VFX v5.3 §§1–4 and references/visual-tuning.md.
+// Design-Particle-VFX v5.4 §§1–4 and references/visual-tuning.md.
 // These are technique hints. The user's subject, style and constraints take precedence.
 export const composeSyntax = `pdraw particle compose my_effect at ~ ~2 ~ {
   let p = time.s / 5;

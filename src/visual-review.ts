@@ -38,6 +38,50 @@ function verticalFrustum(camera: Preview['camera']) {
   }
 }
 
+// Inspection happens once per request. Include full geometry here, even
+// narrow or curved parts that can fall between timeline sampling strides.
+export function visibleBounds(frame: Frame, trailPath: typeof import('particle-viewer/src/preview/trails.ts').trailPath) {
+  const low: [number,number,number] = [Infinity,Infinity,Infinity]
+  const high: [number,number,number] = [-Infinity,-Infinity,-Infinity]
+  function expand(x:number, y:number, z:number, r:number) {
+    low[0] = Math.min(low[0],x-r)
+    low[1] = Math.min(low[1],y-r)
+    low[2] = Math.min(low[2],z-r)
+    high[0] = Math.max(high[0],x+r)
+    high[1] = Math.max(high[1],y+r)
+    high[2] = Math.max(high[2],z+r)
+  }
+  function radius(look: Point['look'], scale: number, morph?: number) {
+    const diameter = Math.max(...(look.size ?? [1,1])) * (look.size && !look.relativeSize ? 1 : .2)
+    return .5 * (morph === undefined ? diameter * scale : .2 * morph)
+  }
+  function include(p: Point, endpoint = false) {
+    if (!p.look.light_only && (endpoint || p.color[3] > 0 && (p.morphSize ?? p.scale) > 0))
+      expand(...p.position, radius(p.look, p.scale, p.morphSize))
+  }
+  for (const p of frame.regularPoints ?? (frame.densePoints ? [] : frame.points)) include(p)
+  for (const { values, origin, look, count } of frame.densePoints ?? []) {
+    if (look.light_only) continue
+    const r = radius(look,1)
+    for (let i = 0; i < count * stride; i += stride) {
+      if (values[i+6] > 0 && values[i+7] > 0)
+        expand(origin[0]+values[i],origin[1]+values[i+1],origin[2]+values[i+2], r*values[i+7])
+    }
+  }
+  for (const segment of frame.segments) {
+    const ends = [segment.from, segment.to, ...('edge' in segment ? segment.edge : [])]
+    if (ends.some(p => p.color[3] > 0)) for (const p of ends) include(p, true)
+  }
+  for (const trail of frame.trails ?? []) {
+    const { point:p, opacity } = trail
+    const [tail,head] = p.look.trail_color ?? []
+    if (opacity <= 0 || p.look.light_only || Math.max(tail?.[3] ?? 0, head?.[3] ?? p.color[3]) <= 0) continue
+    const r = radius(p.look, p.scale, p.morphSize) * Math.max(...(p.look.trail_width ?? [0,1]))
+    for (const pos of trailPath(trail)) expand(...pos, r)
+  }
+  return Number.isFinite(low[0]) ? [low,high] : []
+}
+
 function sampleFrame(frame: Frame, outside?: ReturnType<typeof verticalFrustum>) {
   let clipped = 0
   let minX = Infinity, minY = Infinity, minZ = Infinity

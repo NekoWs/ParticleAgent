@@ -6,8 +6,8 @@ export type SharedView = Omit<ShareState, 'source'>
 export type ShareImage = OutputSize & { blob: Blob; omittedVisualCode: boolean }
 export const maxFilmstripFrames = 30
 export const defaultFilmstripFrames = 8
-export type FilmstripOptions = { frames: number; moments?: number[]; start?: number; end?: number }
-export type Filmstrip = { images: string[]; times: number[] }
+export type FilmstripOptions = { frames: number; inspect?: boolean; sampleTimes?: number[]; moments?: number[]; start?: number; end?: number }
+export type Filmstrip = { images: string[]; times: number[]; view?: string }
 
 export type ViewerCommand =
   | { type: 'language'; value: import('./i18n.ts').Language }
@@ -18,11 +18,11 @@ export type ViewerCommand =
   | { type: 'seek'; tick: number }
   | { type: 'speed'; value: number }
   | { type: 'cancelCapture'; id: number }
-  | { type: 'capture'; id: number; timeline?: boolean; frames?: number; moments?: number[]; start?: number; end?: number };
+  | ({ type: 'capture'; id: number; timeline?: boolean } & Partial<FilmstripOptions>);
 
 export type ViewerEvent =
   | { type: 'ready' }
   | { type: 'loaded'; id: number; error?: string; warning?: string; review?: string; moments?: number[]; timedOut?: boolean; duration: number; count: number; checked?: number }
   | { type: 'state'; id: number; tick: number; duration: number; count: number; playing: boolean; fps: number; mode: string; error?: string; shareable?: boolean }
   | { type: 'share'; id: number; image?: ShareImage; error?: string }
-  | { type: 'capture'; id: number; image?: string; images?: string[]; times?: number[]; error?: string };
+  | { type: 'capture'; id: number; image?: string; images?: string[]; times?: number[]; view?: string; error?: string };

@@ -1,4 +1,4 @@
-# Visual Tuning, Material Contrast, and Troubleshooting (v5.3)
+# Visual Tuning, Material Contrast, and Troubleshooting (v5.4)
 
 Once the command syntax works, use the measurable settings in this guide to fix washed-out white blobs, flat-looking materials, effects that clash with the vanilla style, or lines that flicker at a distance.
 

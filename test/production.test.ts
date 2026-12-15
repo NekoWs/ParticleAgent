@@ -37,6 +37,10 @@ test('studio preserves adjacent accents, lead in and exit, and returns exactly t
     assert.ok(shots.every((t,i) => t >= 0 && t < 1 && (!i || t > shots[i-1])))
   }
   assert.throws(() => reviewTimes(3, 31, []))
+  const previous = [.1, 1, 2.45, 3.7]
+  assert.deepEqual(reviewTimes(4,4,[1],previous),previous)
+  assert.ok(reviewTimes(4,4,[1.05],previous).includes(1.05))
+  assert.deepEqual(reviewTimes(4,4,[],[.1,.1,2,3]),[.5,1.5,2.5,3.5])
 })
 
 test('patch errors identify the failed anchor and quote only text that was read', () => {

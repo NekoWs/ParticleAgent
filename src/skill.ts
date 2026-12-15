@@ -13,8 +13,8 @@ export interface SkillFile {
   preview?: string
 }
 
-export const skillVersion = "5.3"
-export const skillArchive = () => new URL("../assets/Design-Particle-VFX-v5.3.zip", import.meta.url)
+export const skillVersion = "5.4"
+export const skillArchive = () => new URL("../assets/Design-Particle-VFX-v5.4.zip", import.meta.url)
 const root = "Design-Particle-VFX/"
 const resultLimit = 2000
 const exampleCategories = [

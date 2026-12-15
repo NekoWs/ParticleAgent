@@ -3,7 +3,7 @@ name: design-particle-vfx
 description: Design, write, tune, and validate Minecraft ParticleDrawing effects in v2 commands, .mcfunction files, and data packs. Choose vanilla particles, physics-based emitters, ribbons, hollow sculptures, or multistage 3D sequences and verify them with ParticleViewer.
 ---
 
-# Particle VFX Design (Design-Particle-VFX v5.3)
+# Particle VFX Design (Design-Particle-VFX v5.4)
 
 ParticleAgent revision for ParticleDrawing `1.0.36-ALPHA` and the bundled ParticleViewer. Check the target game version first. For `1.0.34-ALPHA`, use explicit `at ~ ~ ~`, fixed `samples`, `rgb`, and basic arithmetic. Avoid relying on newer `max_gap`, `hsv`, and `bezier` support.
 

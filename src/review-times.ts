@@ -2,9 +2,13 @@ import { maxFilmstripFrames } from './viewer-protocol.ts'
 
 // Keep a chronological overview, but allow two distinct flashes in one bin
 // to borrow neighbouring slots. Manual filmstrips keep their exact spacing.
-export function reviewTimes(duration: number, frames: number, moments: number[]) {
+export function reviewTimes(duration: number, frames: number, moments: number[], previous?: number[]) {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isInteger(frames) || frames < 1 || frames > maxFilmstripFrames)
     throw new RangeError('reviewTimes')
+  // Match the previous draft unless doing so would miss a new key beat.
+  if (Array.isArray(previous) && previous.length === frames &&
+      previous.every((time, i) => Number.isFinite(time) && time >= 0 && time <= duration && (!i || time > previous[i-1])) &&
+      moments.every(time => previous.some(old => Math.abs(old-time) < .001))) return [...previous]
   const width = duration / frames
   const slots = Array.from({length:frames}, (_,i) => width * (i + .5))
   const used = new Set<number>()

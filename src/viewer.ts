@@ -19,7 +19,10 @@ import { validOutputSize, type OutputSize } from 'particle-viewer/src/ui/output-
 import { maxFilmstripFrames, maxSourceLength, type ViewerCommand, type ViewerEvent } from './viewer-protocol.ts';
 import { checkTimeline, emptyOutputWarning, formulaHint, outputError, yieldToBrowser } from './validation.ts';
 import { reviewTimes } from './review-times.ts';
-import { createVisualReview, reviewProgress } from './visual-review.ts';
+import { trailPath } from 'particle-viewer/src/preview/trails.ts';
+import { renderSurface } from 'particle-viewer/src/preview/render-surface.ts';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { createVisualReview, reviewProgress, visibleBounds } from './visual-review.ts';
 
 type LoadCommand = Extract<ViewerCommand, { type: 'load' }>;
 type PlaybackState = Extract<ViewerEvent, { type: 'state' }>;
@@ -313,9 +316,48 @@ function captureTimes(duration: number, frames: number, start = 0, end = duratio
   return filmstripTimes(Math.min(start, seconds), Math.min(end, seconds), { mode: 'count', count: frames });
 }
 
+// A second, grid-free PV surface shows the same instant from several
+// directions without touching playback, user orbit or the export camera.
+async function inspectFrame(viewport: Viewport, simulation: Preview, sample: Frame, check: () => void) {
+  const bounds = visibleBounds(sample, trailPath);
+  const box = bounds.length ? sceneBounds({ ...simulation, bounds }) : sceneBounds(simulation, sample);
+  const center = box.getCenter(new Vector3());
+  const radius = Math.max(.35, box.getSize(new Vector3()).length() * .5);
+  const distance = radius * 1.07 / Math.sin(19 * Math.PI / 180);
+  const camera = new PerspectiveCamera(38, 1, distance * .01, distance * 3);
+  const side = 440;
+  const context = captureCanvas(2 * side, 2 * side);
+  const surface = renderSurface(() => document.createElement('canvas'), assets, {
+    cpu: viewport.mode === 'cpu', oit: new URLSearchParams(location.search).get('transparency') === 'oit',
+  });
+  try {
+    surface.scene.resize(side, side);
+    const views = [
+      ['+Z', 0, 0, 1], ['+X', 1, 0, 0], ['+Y', 0, 1, .001], ['-X +Y -Z', -.65, .45, -1],
+    ] as const;
+    for (const [i, [name, x, y, z]] of views.entries()) {
+      check();
+      camera.position.set(x,y,z).setLength(distance).add(center);
+      camera.lookAt(center);
+      camera.updateMatrixWorld();
+      surface.scene.draw(sample, camera, center);
+      const left = (i % 2) * side, top = Math.floor(i / 2) * side;
+      context.drawImage(surface.canvas, left, top, side, side);
+      context.font = '14px monospace';
+      context.fillStyle = '#ffffff';
+      context.fillText(name, left + 10, top + 20);
+      await yieldToBrowser();
+    }
+    check();
+    return captureJpeg(context);
+  } finally {
+    surface.scene.dispose();
+  }
+}
+
 async function captureTimeline(
   viewport: Viewport, source: string, current: () => boolean,
-  size: { width: number; height: number }, times: number[], filmstrip: boolean,
+  size: { width: number; height: number }, times: number[], filmstrip: boolean, inspect?: boolean,
 ) {
   const end = performance.now() + (filmstrip ? 32_000 : 8_000);
   const check = () => {
@@ -347,6 +389,7 @@ async function captureTimeline(
         const error = outputError(sample, tick, hint);
         if (error) throw new Error(error);
         check();
+        if (inspect) return [await inspectFrame(viewport, simulation, sample, check)];
         const x = (index % columns) * size.width;
         const y = Math.floor(index / columns) * size.height;
         view.draw(sample, image => context.drawImage(image, x, y, size.width, size.height));
@@ -370,7 +413,7 @@ async function captureTimeline(
   }
 }
 
-async function captureFrame({ id, timeline, frames, start, end, moments }: Extract<ViewerCommand, { type: 'capture' }>) {
+async function captureFrame({ id, timeline, frames, start, end, moments, sampleTimes, inspect }: Extract<ViewerCommand, { type: 'capture' }>) {
   const request = { id, cancelled: false };
   activeCapture = request;
   const source = activeSource;
@@ -379,6 +422,8 @@ async function captureFrame({ id, timeline, frames, start, end, moments }: Extra
     documentId === activeId && source === activeSource && !waitingLoad && !loadError;
   try {
     if (timeline !== undefined && typeof timeline !== 'boolean') throw new Error(label('capture.mode'));
+    if (inspect !== undefined && (typeof inspect !== 'boolean' || inspect && (frames !== 1 || start === undefined)))
+      throw new Error(label('capture.mode'));
     if (frames === undefined && (start !== undefined || end !== undefined)) throw new Error(label('capture.countMissing'));
     if (!viewport) throw new Error(unavailable || label('capture.unavailable'));
     if (waitingLoad) throw new Error(label('capture.loading'));
@@ -388,15 +433,18 @@ async function captureFrame({ id, timeline, frames, start, end, moments }: Extra
     if (timeline || frames !== undefined) {
       if (!preview || !source.trim()) throw new Error(label('capture.noMotion'));
       const duration = preview.duration;
-      const times = frames === undefined ? reviewProgress.map(fraction => duration * fraction / TICKS_PER_SECOND) :
-        moments?.length && start === undefined && end === undefined
-          ? reviewTimes(duration / TICKS_PER_SECOND, frames, moments)
-          : captureTimes(duration, frames, start, end);
+      let times: number[];
+      if (inspect) times = captureTimes(duration, 1, start, start);
+      else if (frames === undefined) times = reviewProgress.map(fraction => duration * fraction / TICKS_PER_SECOND);
+      else if ((moments?.length || sampleTimes) && start === undefined && end === undefined)
+        times = reviewTimes(duration / TICKS_PER_SECOND, frames, moments ?? [], sampleTimes);
+      else times = captureTimes(duration, frames, start, end);
       const ratio = Math.min(1, (frames === undefined ? 480 : 420) / Math.max(view.width, view.height));
       const size = { width: Math.max(1, Math.round(view.width * ratio)), height: Math.max(1, Math.round(view.height * ratio)) };
-      const images = await captureTimeline(viewport, source, current, size, times, frames !== undefined);
+      const pose = [size.width, size.height, ...viewport.cameraPose()].map(n => n.toFixed(3)).join(',');
+      const images = await captureTimeline(viewport, source, current, size, times, frames !== undefined, inspect);
       if (!current()) throw new Error(label('capture.changed'));
-      if (frames !== undefined) reply({ type: 'capture', id, images, times });
+      if (frames !== undefined) reply({ type: 'capture', id, images, times, view: pose });
       else reply({ type: 'capture', id, image: images[0] });
       return;
     }

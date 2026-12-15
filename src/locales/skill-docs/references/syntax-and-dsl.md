@@ -1,4 +1,4 @@
-# ParticleDrawing syntax, expressions, and capacity reference (skill v5.3)
+# ParticleDrawing syntax, expressions, and capacity reference (skill v5.4)
 
 This reference targets ParticleDrawing `1.0.36-ALPHA` and the bundled ParticleViewer preview. The mod targets NeoForge and Fabric for `1.21–1.21.11`, `26.2`, `26.3`, and `26.4`. Check the builds installed on the target client and server. Older releases may lack formula functions such as `hsv`, `compose max_gap`, or per-copy subdivision. Multiplayer requires matching network protocols on client and server. The current protocol is 64.
 

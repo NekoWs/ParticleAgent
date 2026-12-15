@@ -1,3 +1,4 @@
+import type { FilmstripOptions } from '../src/viewer-protocol.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -544,7 +545,7 @@ test('an evicted read cannot authorize an edit even with a newer read on the sam
 const brief: Entry = { ...user, text: '制作一场立体机械神庙特效' }
 const plan = () => call('plan', { concept:'齿轮神庙', structure:'柱子承重', beats:'从地面逐级升起' })
 
-test('studio uses actual filmstrips, sends one review observation and applies a grounded edit', async t => {
+test('studio keeps current evidence through reads and drops it after a grounded edit', async t => {
   const { hooks, steps } = harness()
   const document = 'unique_draft ' + 'color '.repeat(2240)
   const requests: {messages:Message[], tools?:ReturnType<typeof modelTools>}[] = []
@@ -581,7 +582,9 @@ test('studio uses actual filmstrips, sends one review observation and applies a 
   assert.ok(review.includes(frame) && review.includes('page-2') && review.includes('10.00'))
   assert.ok(!review.includes('unique_draft'))
   assert.match(JSON.stringify(requests[3].messages), /FIX.*page-1/)
-  assert.doesNotMatch(JSON.stringify(requests[4].messages), /page-1/)
+  assert.match(JSON.stringify(requests[4].messages), /page-1/)
+  assert.match(JSON.stringify(requests[7].messages), /page-1/)
+  assert.doesNotMatch(JSON.stringify(requests[9].messages), /page-1/)
   assert.ok(requests[7].tools!.some(t => t.function.name === 'edit'))
   assert.match(JSON.stringify(requests[7].messages),/unique_draft/)
   assert.match(hooks.source(),/^better /)
@@ -657,7 +660,7 @@ test('new draft normalization preserves comments, quoted material, and expressio
   assert.match(explainIssue('    pos = a;', '第 1 行，第 5 列：需要 let/color/alpha'), /draw curve/)
 })
 
-test('after three independent critiques the author sees the revised filmstrip once, with no extra judge or hard round cap', async t => {
+test('after three independent critiques the author sees only the latest filmstrip, with no extra judge or hard round cap', async t => {
   const {hooks} = harness()
   let captures = 0
   let judges = 0
@@ -676,7 +679,8 @@ test('after three independent critiques the author sees the revised filmstrip on
       assert.doesNotMatch(text,/sheet-3/)
     }
     if (authors === 11) {
-      assert.doesNotMatch(JSON.stringify(messages),/sheet-4/)
+      assert.match(JSON.stringify(messages),/sheet-5/)
+      assert.doesNotMatch(JSON.stringify(messages),/sheet-4|增强对比度3/)
       return reply('已确认改动')
     }
     if (authors % 2) return reply('',call('read',{}))
@@ -686,7 +690,7 @@ test('after three independent critiques the author sees the revised filmstrip on
   const result = await runAgent(connection,{...model,vision:true},[],brief,hooks,new AbortController().signal)
   assert.deepEqual(result,{wrote:true,error:''})
   assert.equal(judges,3)
-  assert.equal(captures,4)
+  assert.equal(captures,5)
   assert.equal(hooks.source(),'v5')
 })
 
@@ -712,4 +716,130 @@ test('after redundant reads the studio can fix the fully authorized source witho
   const result = await runAgent(connection,model,[],brief,hooks,new AbortController().signal)
   assert.deepEqual(result,{wrote:true,error:''})
   assert.equal(hooks.source(),'fixed')
+})
+
+const pitch = () => call('plan',{concept:'LEAD', structure:'base', beats:'beats', alternatives:'SECOND or THIRD'})
+
+test('isolated direction picks another treatment and the reviewer compares matched footage without stale author images', async t => {
+  const { hooks, steps } = harness()
+  let calls = 0, usage = 0
+  const options: FilmstripOptions[] = []
+  const requests: {tools?:ReturnType<typeof modelTools>,messages:Message[]}[] = []
+  const controller = new AbortController()
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    requests.push(JSON.parse(String(init.body)))
+    switch (++calls) {
+      case 1: return reply('开始',call('plan',{
+        concept:'LEAD',structure:{shape:'ribs'},beats:['rise','turn'],alternatives:['SECOND','THIRD'],
+      }))
+      case 2: return reply('CHOSEN')
+      case 3: return reply('',call('write',{code:'draftA'}))
+      case 4: return reply('FIX old-observation')
+      case 5: return reply('',call('read',{}))
+      case 6: return reply('',call('inspect',{time:2}),call('edit',{changes:[{old:'draftA',replacement:'draftB'}]}))
+      case 7: return reply('PASS confirmed')
+      default: return reply('完成')
+    }
+  })
+  const result = await runAgent(connection, {...model,vision:true,filmstripFrames:2}, [], {...brief,images:['reference.png']}, {
+    ...hooks, usage() { usage++ },
+    async filmstrip(input) {
+      options.push(input)
+      return input.inspect ? {images:['angles.jpg'], times:[2]} :
+        {images:[hooks.source()+'.jpg'], times:[1,3], view:'fixed'}
+    },
+  }, controller.signal)
+  assert.deepEqual(result,{wrote:true,error:''})
+  assert.equal(usage,8)
+  assert.equal(hooks.source(),'draftB')
+  assert.equal(requests[1].tools,undefined)
+  assert.match(JSON.stringify(requests[1].messages),/ribs.*turn.*SECOND.*THIRD.*reference.png/)
+  assert.doesNotMatch(JSON.stringify(requests[0].messages),/pdraw particle compose study/)
+  assert.match(JSON.stringify(requests[2].messages),/CHOSEN/)
+  assert.match(JSON.stringify(requests[2].messages),/pdraw particle compose study/)
+  assert.ok(requests[4].tools?.some(t => t.function.name === 'inspect'))
+  assert.deepEqual(options[1],{frames:1,start:2,inspect:true})
+  assert.deepEqual(options[2].sampleTimes,[1,3])
+  assert.match(JSON.stringify(requests[6].messages),/old-observation.*取景与采样时刻一致.*reference.png.*draftA.jpg.*draftB.jpg/)
+  assert.doesNotMatch(JSON.stringify(requests[7].messages),/angles.jpg|draftA.jpg|SECOND/)
+  assert.ok(steps.includes('多角度检查造型'))
+  assert.ok(steps.includes('对比实拍并检查改动'))
+})
+
+test('numeric review keeps the previous finding through a failed selection, with no visual claim', async t => {
+  const {hooks} = harness()
+  let calls = 0
+  const requests:string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+    requests.push(String(init.body))
+    switch (++calls) {
+      case 1: return reply('',pitch())
+      case 2: return reply('')
+      case 3: return reply('',call('write',{code:'draftA'}))
+      case 4: return reply('FIX CHECK_THE_CUT')
+      case 5: return reply('',call('read',{}))
+      case 6: return reply('',call('edit',{changes:[{old:'draftA',replacement:'draftB'}]}))
+      case 7: return reply('PASS')
+      default: return reply('完成')
+    }
+  })
+  assert.deepEqual(await runAgent(connection,model,[],brief,hooks,new AbortController().signal),{wrote:true,error:''})
+  assert.match(requests[2],/LEAD/)
+  assert.match(requests[6],/没有附旧图.*CHECK_THE_CUT/)
+  assert.doesNotMatch(requests.join(''),/"name":"inspect"|"image_url"/)
+})
+
+test('interruptions and manual edits invalidate selection before the first write', async t => {
+  for (const abort of [false,true]) {
+    const {hooks} = harness()
+    const controller = new AbortController()
+    let calls = 0
+    const fetch = t.mock.method(globalThis,'fetch', async (url: URL) => {
+      if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+      if (++calls === 1) return reply('',pitch())
+      if (abort) controller.abort()
+      else await hooks.apply('manual')
+      return reply('CHOSEN')
+    })
+    await assert.rejects(runAgent(connection,model,[],brief,hooks,controller.signal))
+    assert.equal(calls,2)
+    assert.equal(hooks.source(),abort?'':'manual')
+    fetch.mock.restore()
+  }
+})
+
+test('first review automatically inspects the peak, survives capture failure, and preserves the timeline warning', async t => {
+  for (const fail of [false,true]) {
+    const {hooks} = harness()
+    const requests:string[] = []
+    const captures:FilmstripOptions[] = []
+    const fetch = t.mock.method(globalThis,'fetch',async (url:URL,init:RequestInit) => {
+      if (url.protocol === 'file:') return new Response(new Uint8Array(skill))
+      requests.push(String(init.body))
+      switch(requests.length) {
+        case 1: return reply('',plan())
+        case 2: return reply('',call('write',{code:'let s = time.s; let u = ease_in_out(2,3,s);'}))
+        case 3: return reply('PASS')
+        default: return reply('完成')
+      }
+    })
+    const result = await runAgent(connection,{...model,vision:true},[],brief,{
+      ...hooks,
+      async apply(code) { return {...await hooks.apply(code),moments:[2.2,3]} },
+      async filmstrip(options) {
+        captures.push(options)
+        if (options.inspect && fail) throw new Error('no surface')
+        return options.inspect ? {times:[2.2],images:['four-angle.jpg']} : {times:[1,2,3],images:['timeline.jpg']}
+      },
+    },new AbortController().signal)
+    assert.deepEqual(result,{wrote:true,error:''})
+    assert.deepEqual(captures[1],{frames:1,start:2.2,inspect:true})
+    assert.match(requests[2],/smoothstep.*timeline.jpg/)
+    if (fail) assert.doesNotMatch(requests[2],/four-angle.jpg|2.20 秒时单独取景/)
+    else assert.match(requests[2],/2.20 秒时单独取景.*timeline.jpg.*four-angle.jpg/)
+    assert.doesNotMatch(requests[3],/four-angle.jpg/)
+    fetch.mock.restore()
+  }
 })

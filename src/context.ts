@@ -137,8 +137,8 @@ export class WorkContext {
   private compressed = 0
   constructor(history: Entry[]) { this.history = planHistory(history) }
 
-  // A generated contact sheet is only for the next model observation.
-  // The local chat entry still owns the images for human review.
+  // Release a generated sheet from the model's context. Local chat entries
+  // still own the images for human review.
   retireScreenshots(round?: Message[]) {
     const last = round?.at(-1)
     if (round && last?.role === 'user' && Array.isArray(last.content)) {
