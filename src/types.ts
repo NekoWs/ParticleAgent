@@ -26,7 +26,11 @@ export function cacheSummary(records: Pick<Usage, 'input' | 'cached' | 'cacheRep
   }
   return { reported, cached, uncached: input - cached, rate: input ? cached / input : undefined }
 }
+export type Conversation = { id: string; entries: Entry[]; draft: string; images: string[]; updated: number }
 export type Project = {
+  chatId?: string
+  chats?: Conversation[]
+  deletedChats?: string[]
   id: string
   title: string
   titleKind?: 'project.new' | 'project.default' | 'custom'

@@ -1,8 +1,8 @@
 import { projectTitle, t, translateLabel } from './i18n.ts'
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Clock3, CodeXml, Copy, FileText, MessageSquare, Plus, RotateCcw, Search } from 'lucide-react'
+import { ArrowUpRight, Check, CheckCircle2, ChevronRight, Clock3, CodeXml, Copy, FileText, Folder, Trash2, MessageSquare, Plus, RotateCcw, Search } from 'lucide-react'
 import { loadSkill, skillVersion, type SkillFile } from './skill.ts'
-import { change, copy, open, replaceSource, switchProject, useWorkspace, type Modal } from './workspace.ts'
+import { change, copy, open, replaceSource, currentChat, chatTitle, deleteChat, deleteProject, switchChat, switchProject, useWorkspace, type Modal } from './workspace.ts'
 import { ImportFile, ShareDialog } from './Share.tsx'
 import { cacheSummary, message, modelLabel, type RecordUsage } from './types.ts'
 import { Icon, ModalActive, ModalFrame, number, timestamp } from './ui.tsx'
@@ -100,6 +100,38 @@ function Usage() {
   </ModalFrame>
 }
 
+function RecordList({projects = false}: {projects?: boolean}) {
+  const {project, projects: index} = useWorkspace()
+  const [confirm,setConfirm] = useState<string>()
+  const [busy,setBusy] = useState(false)
+  const current = currentChat(project)
+  const rows = projects
+    ? [project,...index.filter(p => p.id !== project.id).sort((a,b) => b.updated-a.updated)]
+        .map(p => ({id:p.id, name:projectTitle(p), time:p.updated, active:p.id === project.id}))
+    : [current,...project.chats ?? []].map(c => ({id:c.id,name:chatTitle(c),time:c.updated,active:c.id === current.id}))
+  const Glyph = projects ? Folder : MessageSquare
+  return <div className="record-list">{rows.map(({id,name,time,active}) =>
+    <div className={'record-item'+(active?' current':'')} key={id}>
+      {confirm === id ? <div className="delete-prompt" role="alert">
+        <p>{t(projects ? 'project.confirm' : 'chat.confirm',{name})}</p>
+        <button className="button" disabled={busy} onClick={() => setConfirm(undefined)}>{t('manage.cancel')}</button>
+        <button className="button danger" disabled={busy} onClick={async () => {
+          setBusy(true)
+          if (projects) await deleteProject(id)
+          else deleteChat(id)
+          setConfirm(undefined)
+          setBusy(false)
+        }}>{t('manage.remove')}</button>
+      </div> : <>
+        <button className="history-record" aria-current={active} disabled={busy}
+          onClick={() => projects ? switchProject(id) : switchChat(id)}>
+          <Glyph/><span>{name}<small>{timestamp(time)}</small></span>{active ? <Check/> : <ChevronRight/>}
+        </button>
+        <Icon className="delete-record" disabled={busy} title={t(projects ? 'project.delete' : 'chat.delete')} onClick={() => setConfirm(id)}><Trash2/></Icon>
+      </>}
+    </div>)}</div>
+}
+
 function ProjectDialog() {
   const { project } = useWorkspace()
   const [editedTitle, setTitle] = useState<string>()
@@ -110,23 +142,25 @@ function ProjectDialog() {
       <label>{t('dialogs.name')}<input value={title} maxLength={80} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') rename() }}/></label>
       <ImportFile/>
       <button className="button" onClick={() => open('versions')}><Clock3/>{t('dialogs.versions')}<ChevronRight/></button>
+      <div className="project-list-head"><strong>{t('project.list')}</strong>
+        <button className="button" onClick={() => switchProject()}><Plus/>{t('project.create')}</button>
+      </div>
+      <RecordList projects/>
     </div><footer><button className="button primary" onClick={rename} disabled={!title.trim()}><Check/>{t('dialogs.saveName')}</button></footer>
   </ModalFrame>
 }
 
 function History({ versions }: { versions: boolean }) {
-  const { project, projects } = useWorkspace()
+  const { project } = useWorkspace()
   return <ModalFrame title={versions ? t('dialogs.versions') : t('chat.history')}>
     <div className="modal-scroll history">
       {versions ? [...project.versions].reverse().map(v => <div className="history-record" key={v.id}>
         <details><summary><span>{translateLabel(v.title)}</span><small>{timestamp(v.time)} · {t('dialogs.lineCount', { count: v.source.split('\n').length })}</small></summary>
           <pre>{v.source || t('dialogs.emptyCode')}</pre></details>
         <Icon title={t('dialogs.restore')} disabled={v.source === project.source} onClick={() => replaceSource(v.source, t('dialogs.restored', { name: v.title }))}>{v.source === project.source ? <CheckCircle2/> : <RotateCcw/>}</Icon>
-      </div>) : [...projects].sort((a,b) => b.updated - a.updated).map(p => <button className="history-record" key={p.id} onClick={() => p.id === project.id ? open() : switchProject(p.id)}>
-        <MessageSquare/><span>{projectTitle(p)}<small>{timestamp(p.updated)}</small></span>{project.id === p.id ? <Check/> : <ChevronRight/>}
-      </button>)}
+      </div>) : <><p className="chat-scope">{t('chat.scope',{name:projectTitle(project)})}</p><RecordList/></>}
     </div>
-    {!versions && <footer><button className="button primary" onClick={() => switchProject()}><Plus/>{t('chat.new')}</button></footer>}
+    {!versions && <footer><button className="button primary" onClick={() => switchChat()}><Plus/>{t('chat.new')}</button></footer>}
   </ModalFrame>
 }
 

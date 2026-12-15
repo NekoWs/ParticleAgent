@@ -87,7 +87,7 @@ test('translated labels and stored action summaries round-trip, custom names rem
     assert.equal(translateLabel('恢复 · 手动编辑'),'Restored · Manual edit')
     assert.equal(translateLabel('导入 只读.mcfunction'),'Imported 只读.mcfunction')
     assert.equal(projectTitle({ title:'语言', titleKind:'custom' }),'语言')
-    assert.equal(projectTitle({ title:'新对话' }),'New chat')
+    assert.equal(projectTitle({ title:'新对话' }),'New project')
     assert.equal(translateLabel('第 7 行 ease_in_out(a, b, t) 需要 3 个参数'),'Line 7: ease_in_out(a, b, t) requires 3 arguments')
   } finally { setLanguage('zh-CN',false) }
   assert.equal(translateLabel(english),summary)

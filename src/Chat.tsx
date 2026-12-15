@@ -3,7 +3,7 @@ import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 import Markdown from 'react-markdown'
 import { ArrowUp, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, Cpu, GripVertical, History, ImagePlus, ListCollapse, LoaderCircle, MessageSquare, Orbit, Palette, Plus, Settings2, Sparkles, Square, WandSparkles, X } from 'lucide-react'
 import type { CreationMode } from './production.ts'
-import { change, configure, currentProject, flash, open, send, stop, switchProject, useWorkspace, type Stream } from './workspace.ts'
+import { change, configure, currentProject, flash, open, send, stop, switchChat, chatTitle, currentChat, useWorkspace, type Stream } from './workspace.ts'
 import { type Entry, message, modelLabel } from './types.ts'
 import { Icon, number } from './ui.tsx'
 import { DockButton } from './Dock.tsx'
@@ -287,7 +287,7 @@ export function Chat() {
     el.style.height = 'auto'
     if (draft) el.style.height = el.scrollHeight + 'px'
   }, [draft])
-  useEffect(() => { follow.current = true; scroll.current!.scrollTop = scroll.current!.scrollHeight }, [project.id])
+  useEffect(() => { follow.current = true; scroll.current!.scrollTop = scroll.current!.scrollHeight }, [project.id, project.chatId])
   function submit() {
     follow.current = true
     void send(mode)
@@ -302,7 +302,7 @@ export function Chat() {
     try {
       const data = await Promise.all(files.map(asImage))
       const current = currentProject()
-      if (current.id !== project.id) return
+      if (current.id !== project.id || current.chatId !== project.chatId) return
       if (current.images.length + data.length > 3) return flash(t('chat.imageLimit'))
       change({ images: current.images.concat(data) })
     }
@@ -310,11 +310,11 @@ export function Chat() {
   }
   return <section className="panel chat">
     <header className="panel-head" data-drag>
-      <GripVertical className="handle"/><MessageSquare className="accent"/><h2>{t('chat.title')}</h2>
+      <GripVertical className="handle"/><MessageSquare className="accent"/><h2 className="chat-name">{entries.length ? chatTitle(currentChat(project)) : t('chat.title')}</h2>
       <span className="grow"/>
       <Icon title={compact ? t('chat.expandActions') : t('chat.collapseActions')} onClick={toggleTools}><ListCollapse/></Icon>
       <Icon title={t('chat.history')} onClick={() => open('history')}><History/></Icon>
-      <Icon title={t('chat.new')} onClick={() => switchProject()}><Plus/></Icon>
+      <Icon title={t('chat.new')} onClick={() => switchChat()}><Plus/></Icon>
       <span className="divider"/><DockButton/>
     </header>
     <div className="conversation" ref={scroll} onScroll={e => {

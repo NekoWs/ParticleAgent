@@ -1,5 +1,5 @@
 import { matchesLabel, projectTitle, subscribeLanguage, t } from './i18n.ts'
-import { activate, activeProject, listProjects, readProject, saveProject } from './storage.ts'
+import { StaleProjectError, activate, activeProject, removeProject, listProjects, readProject, saveProject } from './storage.ts'
 import { useSyncExternalStore } from 'react'
 import { runAgent } from './agent.ts'
 import { wantsProduction, type CreationMode } from './production.ts'
@@ -8,7 +8,7 @@ import { maxSourceLength, type SharedView } from './viewer-protocol.ts'
 import { isImageFile } from 'particle-viewer/src/ui/share-clipboard.ts'
 import { readShareImage } from 'particle-viewer/src/ui/share-image.ts'
 import { t as viewerText } from 'particle-viewer/src/i18n/locale.ts'
-import { defaultModel, restoreSettings, message, uid, version, type Entry, type Project, type Settings, type RecordUsage } from './types.ts'
+import { defaultModel, restoreSettings, message, uid, version, type Entry, type Conversation, type Project, type Settings, type RecordUsage } from './types.ts'
 import orbit from './orbit.mcfunction?raw'
 
 export const localURL = location.origin + '/__local/v1'
@@ -74,7 +74,7 @@ let importNumber = 0
 export function open(modal?: Modal) {
   importNumber++
   update({ modal, importError: undefined })
-  if (modal === 'history' || modal === 'usage') {
+  if (modal === 'project' || modal === 'usage') {
     void listProjects().then(projects => update({ projects })).catch(() => update({ failure: true }))
   }
 }
@@ -115,7 +115,11 @@ function persist() {
   void saveProject(state.project).then(({ index, conflict }) => {
     if (number === saveNumber) update({ projects: index, saving: false, failure: false })
     if (conflict) flash(t('project.conflict'))
-  }).catch(() => update({ saving: false, failure: true }))
+  }).catch(error => {
+    if (number !== saveNumber) return
+    update({ saving: false, failure: true })
+    if (error instanceof StaleProjectError) flash(error.message)
+  })
 }
 
 let revision = 0
@@ -193,6 +197,65 @@ export function replaceSource(source: string, title: string, view?: SharedView) 
   open()
 }
 
+export function currentChat(p: Project): Conversation {
+  return {id:p.chatId ?? p.id,entries:p.entries,draft:p.draft,images:p.images,updated:p.updated}
+}
+
+export function chatTitle(chat: Conversation) {
+  return (chat.entries.find(e => e.role === 'user')?.text || chat.draft).trim().slice(0,60) || t('chat.empty')
+}
+
+function selectChat(chat: Conversation | undefined, chats: Conversation[], deletedChats = state.project.deletedChats) {
+  change({chatId:chat?.id ?? uid(), entries:chat?.entries ?? [], draft:chat?.draft ?? '',
+    images:chat?.images ?? [], chats, deletedChats},true)
+}
+
+export function switchChat(id?: string) {
+  const chats = state.project.chats ?? []
+  const target = chats.find(c => c.id === id)
+  if (id && !target) return open()
+  if (run) stop()
+  const current = currentChat(state.project)
+  const remaining = chats.filter(c => c.id !== id)
+  if (current.entries.length || current.images.length || current.draft) remaining.unshift(current)
+  selectChat(target,remaining)
+  open()
+}
+
+export function deleteChat(id: string) {
+  const active = currentChat(state.project).id === id
+  if (active && run) stop()
+  const p = state.project
+  const chats = (p.chats ?? []).filter(c => c.id !== id)
+  const deleted = [...p.deletedChats ?? [],id]
+  if (active) selectChat(chats[0],chats.slice(1),deleted)
+  else change({chats,deletedChats:deleted},true)
+}
+
+export async function deleteProject(id: string) {
+  const active = state.project.id === id
+  if (active && run) stop()
+  const fallback = create('project.new','')
+  const requested = ++switchNumber
+  try {
+    const projects = await removeProject(id,fallback)
+    if (requested !== switchNumber) return
+    if (!active) return update({projects})
+    const project = await readProject(projects[0].id)
+    if (requested !== switchNumber) return
+    if (!project) throw new Error(t('project.missing'))
+    clearTimeout(snapshotTimer)
+    clearTimeout(saveTimer)
+    clearTimeout(editTimer)
+    editTimer = 0
+    saveNumber++
+    revision++
+    update({project,projects,saving:false,failure:false,modal:undefined})
+    showProject(project)
+    await activate(project.id)
+  } catch { flash(t('project.removeFailed')) }
+}
+
 let switchNumber = 0
 export async function switchProject(id?: string) {
   const requested = ++switchNumber
@@ -207,7 +270,7 @@ export async function switchProject(id?: string) {
     checkpoint(t('project.manual'))
     if (state.saving) persist()
     revision++
-    update({ project, modal: undefined })
+    update({ project, modal: undefined, saving:false, failure:false })
     showProject(project)
     if (id) await activate(id)
     else persist()
@@ -260,10 +323,11 @@ export async function send(mode: CreationMode = 'auto') {
       revision: () => revision,
       diagnostic: code => viewer.diagnostic(code),
       validate: (code, audit) => viewer.validate(code, false, audit),
-      preview: code => viewer.show(code, true),
+      preview: code => { if (run === controller) viewer.show(code, true) },
       capture: timeline => viewer.capture(timeline, state.project.source),
       filmstrip: options => viewer.filmstrip(options, state.project.source, controller.signal),
       apply(code, reset, audit) {
+        controller.signal.throwIfAborted()
         clearTimeout(editTimer)
         editTimer = 0
         checkpoint(t('project.manual'))
@@ -274,8 +338,9 @@ export async function send(mode: CreationMode = 'auto') {
           return result
         })
       },
-      entry: append,
+      entry: entry => { if (run === controller) append(entry) },
       stream(text, action, code, reasoning) {
+        if (run !== controller) return
         const prev = state.stream
         if (prev && prev.text === text && prev.action === action && prev.code === code && prev.reasoning === reasoning) return
         update({ stream: { text, action, code, reasoning } })

@@ -104,7 +104,7 @@ export function projectTitle(project: ProjectName): string {
   if (project.titleKind === 'custom') return project.title
   if (project.titleKind) return t(project.titleKind)
   // Legacy projects stored only the original Chinese names.
-  if (project.title === catalog['project.new'][0]) return t('project.new')
+  if (project.title === '新对话' || project.title === 'New chat' || project.title === catalog['project.new'][0]) return t('project.new')
   if (project.title === catalog['project.default'][0]) return t('project.default')
   return project.title
 }

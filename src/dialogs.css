@@ -130,3 +130,17 @@ dialog.wide { width: min(960px, calc(100vw - 24px)); }
   .modal-scroll { padding: 14px; }
   .form-pair { gap: 10px; }
 }
+.chat-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.project-list-head,.record-item { display:flex; align-items:center; gap:8px }
+.project-list-head { justify-content:space-between; border-top:1px solid var(--line); padding-top:16px; font-size:14px }
+.record-item { padding-right:6px; border-radius:9px }
+.record-item + .record-item { margin-top:4px }
+.record-item.current { background:#cde8830c }
+.record-item.current .history-record > svg { color:var(--accent) }
+.record-item .history-record { min-width:0; flex:1 }
+.record-item .history-record span { white-space:nowrap }
+.chat-scope,.delete-prompt { color:var(--muted); line-height:1.65; padding:10px; overflow-wrap:anywhere; font-size:13px }
+.delete-prompt { width:100%; text-align:right; color:var(--text); background:#f1717110; border-radius:8px }
+.delete-prompt p { text-align:left; margin-bottom:10px }
+.delete-record:hover,.button.danger { color:#ffaca5; background:#ee796c1c }
+.button.danger { margin-left:8px; border-color:#ee796c55 }
