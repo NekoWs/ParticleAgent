@@ -50,6 +50,17 @@ test('calibrates a thin stroke against the target plane only when footage stays 
   assert.doesNotMatch(summarizeFilmstrip([speck,speck,speck],times,Infinity), /Infinity/)
 })
 
+test('thin widely distributed particles can need diameter compensation even when most frames span the sheet', () => {
+  const dim = frame()
+  const wide = frame([27,115,287,117,[158,210,210]])
+  const shots = [dim,wide,wide,wide,dim], times = [0,1,2,3,4]
+  const source = 'size .006; size 0.009; size 0.011; /* size 0.9; */\n# size 0.8;'
+  assert.match(summarizeFilmstrip(shots,times,.01674,source),/0\.009.*0\.54.*3\.7/)
+  assert.match(summarizeFilmstrip(shots,times,.01674,'size .006; size .012; size .013; size .02;'),/0\.0125.*0\.75.*2\.7/)
+  assert.doesNotMatch(summarizeFilmstrip(shots,times,.01674,'size .006;'),/scale≈1/)
+  assert.doesNotMatch(summarizeFilmstrip(shots,times,.004,source),/scale≈1/)
+})
+
 test('does not call a narrow bright stroke small when it spans the frame', () => {
   const stroke = frame([27, 115, 287, 117, [158, 210, 210]])
   assert.equal(stroke.small, false)

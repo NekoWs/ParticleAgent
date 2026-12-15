@@ -317,7 +317,7 @@ export async function runAgent(connection: Connection, model: Model, history: En
             const sampleTimes = independent && previous?.duration === check.duration ? previous.strip?.times : undefined
             const verdict = await reviewScene(connection, model, user, plan, stats,
               {frames:frameCount, moments:check.moments, sampleTimes}, hooks, signal,
-              () => hooks.revision() === version && hooks.source() === code, independent ? undefined : lastReview, previous)
+              () => hooks.revision() === version && hooks.source() === code, independent ? undefined : lastReview, previous, code)
             if (verdict.feedback) previous = {feedback:verdict.feedback, duration:check.duration, strip:verdict.strip}
             if (verdict.fix || !verdict.feedback) reviewImages = verdict.images
             lastReview = verdict.fix ? verdict.feedback : ''

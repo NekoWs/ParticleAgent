@@ -98,7 +98,7 @@ function comparison(before: ReviewEvidence, strip: Filmstrip, previous: Filmstri
 
 export async function reviewScene(
   connection: Connection, model: Model, user: Entry, plan: string, stats: string, options: FilmstripOptions,
-  hooks: ReviewHooks, signal: AbortSignal, current: () => boolean, previousFeedback?: string, before?: ReviewEvidence,
+  hooks: ReviewHooks, signal: AbortSignal, current: () => boolean, previousFeedback?: string, before?: ReviewEvidence, source?: string,
 ) {
   const check = () => {
     signal.throwIfAborted()
@@ -121,7 +121,7 @@ export async function reviewScene(
       if (previousFeedback !== undefined) return {feedback:'', fix:false, result, images:undefined}
     }
   }
-  const measurements = strip ? await measureFilmstrip(strip) : ''
+  const measurements = strip ? await measureFilmstrip(strip,source) : ''
   check()
   const timing = strip
     ? t('production.times', { times:strip.times.map(time => time.toFixed(2)).join(', ') })

@@ -96,23 +96,37 @@ function longestSimilarLayout(frames: Pixels[], times: number[]) {
   return longest
 }
 
-export function summarizeFilmstrip(frames: Pixels[], times: number[], unitsPerPixel?: number) {
+export function summarizeFilmstrip(frames: Pixels[], times: number[], unitsPerPixel?: number, source?: string) {
   if (frames.length !== times.length) return ''
   const findings: string[] = []
   for (const flag of ['faint', 'small', 'white', 'edge'] as const) {
     const group = eventTimes(frames, times, flag)
     if (group) findings.push(t(`filmstrip.${flag}`, { times: group }))
   }
-  if (unitsPerPixel && unitsPerPixel > 0 && Number.isFinite(unitsPerPixel) &&
-      frames.filter(f => f.small || f.faint).length >= Math.max(2, frames.length / 2)) {
-    findings.push(t('filmstrip.scale', {size:Number((2 * unitsPerPixel).toPrecision(2))}))
+  const dim = frames.filter(f => f.small || f.faint).length
+  if (unitsPerPixel && unitsPerPixel > 0 && Number.isFinite(unitsPerPixel) && dim >= 2) {
+    // A sparse, wide contour can span the entire tile while each stroke is
+    // smaller than a pixel. Compare only explicit scalar size declarations.
+    const literals = (source ?? '').replace(/\/\*[\s\S]*?\*\/|#[^\n]*/g,' ')
+    const sizes = Array.from(literals.matchAll(/\bsize\s+([\d.]+)\s*;/g), m => Number(m[1]))
+      .filter(n => n > 0 && Number.isFinite(n)).sort((a,b) => a-b)
+    const middle = Math.floor(sizes.length/2)
+    const size = sizes.length % 2 ? sizes[middle] : ((sizes[middle-1] ?? 0) + (sizes[middle] ?? 0)) / 2
+    if (sizes.length >= 3 && size < unitsPerPixel) {
+      findings.push(t('filmstrip.subpixel', {
+        size:Number(size.toPrecision(4)), px:Number((size/unitsPerPixel).toPrecision(2)),
+        gain:Number(Math.min(5,2*unitsPerPixel/size).toFixed(1)),
+      }))
+    } else if (dim >= frames.length/2) {
+      findings.push(t('filmstrip.scale', {size:Number((2 * unitsPerPixel).toPrecision(2))}))
+    }
   }
   const still = longestSimilarLayout(frames, times)
   if (still) findings.push(t('filmstrip.still', { times: range(still.start, still.end) }))
   return findings.length ? t('filmstrip.analysis', { findings: findings.join(' · ') }) : ''
 }
 
-export async function measureFilmstrip(strip: Filmstrip): Promise<string> {
+export async function measureFilmstrip(strip: Filmstrip, source?: string): Promise<string> {
   const { images, times } = strip
   if (typeof document === 'undefined' || !times.length || times.length > maxFilmstripFrames ||
       images.length !== Math.ceil(times.length / pageSize) ||
@@ -140,7 +154,7 @@ export async function measureFilmstrip(strip: Filmstrip): Promise<string> {
         frames.push(measureFramePixels(width, height, pixels.data))
       }
     }
-    return summarizeFilmstrip(frames, times, strip.unitsPerPixel)
+    return summarizeFilmstrip(frames, times, strip.unitsPerPixel, source)
   } catch {
     return ''
   }
